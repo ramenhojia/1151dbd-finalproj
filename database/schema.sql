@@ -27,7 +27,7 @@ drop function if exists is_eligible(integer, integer);
 create table users (
     user_id         int generated always as identity primary key,
     username        varchar(50) not null unique,                                            -- 登入帳號 ex: B11502001 / teacher1
-    password        varchar(100) not null,                                                  -- 密碼 ( 存雜湊值，不存明碼 )
+    password        varchar(255) not null,                                                  -- 密碼
     role            varchar(20) not null check (role in ('student', 'instructor'))          -- 身份: student / instructor
 );
 
@@ -122,7 +122,7 @@ create table sections (
     enroll_scope    varchar(10) not null default 'open'
                     check (enroll_scope in ('open', 'dept', 'code_only', 'closed')),        -- 選課範圍: open 開放 / dept 限本系 / code_only 需授權碼 / closed 不開放電腦選課
     note            text,                                                                   -- 備註 ( 去除 html 標籤 )
-    unique (term, section_no)                                                               -- 同學期同課程的班別不可重複
+    unique (course_id, term, section_no)                                                               -- 同學期同課程的班別不可重複
 );
 
 
