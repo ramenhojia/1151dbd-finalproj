@@ -1,5 +1,7 @@
 # student_service.py
 
+import random
+
 from psycopg import Error
 from psycopg.errors import DeadlockDetected, SerializationFailure
 
@@ -18,6 +20,8 @@ from database.db_connection import get_connection
 MAX_CREDITS = 18        # 每學期學分上限
 
 MAX_ID = 2_147_483_647  # postgresql integer 的最大值
+
+SEARCH_LIMIT = 20       # 查詢課程最多回傳幾班 ( 不提供一次列出全部課程的功能 )
 
 
 # 交易中途發現不能選時丟出
@@ -91,14 +95,22 @@ def search_courses(principal, keyword, term):
                 join courses as c on c.course_id = sec.course_id
                 left join schedules as m on m.section_id = sec.section_id
                 left join periods as p on p.period_code = m.period_code
-                where sec.term = %(term)s
-                  and (sec.section_code ilike %(pattern)s
-                       or c.title ilike %(pattern)s
-                       or c.title_en ilike %(pattern)s)
+                where sec.section_id in (
+                    -- 最多 20 班，避免關鍵字太短 ( ex: 'a' ) 一次查出整個資料庫
+                    select sec2.section_id
+                    from sections as sec2
+                    join courses as c2 on c2.course_id = sec2.course_id
+                    where sec2.term = %(term)s
+                      and (sec2.section_code ilike %(pattern)s
+                           or c2.title ilike %(pattern)s
+                           or c2.title_en ilike %(pattern)s)
+                    order by sec2.section_code
+                    limit %(limit)s
+                )
                 order by sec.section_code, m.day_of_week, p.sort_order
                 ''',
 
-                {'term': term, 'pattern': pattern},
+                {'term': term, 'pattern': pattern, 'limit': SEARCH_LIMIT},
             ).fetchall()
 
     except (Error, KeyError, ValueError):
@@ -130,6 +142,35 @@ def _group_sections(rows):
                 MeetingSchedule(row['day_of_week'], row['start_time'], row['end_time'])
             )
     return list(sections.values())
+
+
+# 用完整課碼找開課班級，回傳 section_id
+# 網頁輸入框、agent 聽到的課碼都先用這個換成 section_id，再呼叫 add_course / drop_course
+# ex: ' cs2002301 ' → 去空白、轉大寫 → CS2002301 → 4
+def find_section(principal, code, term):
+    error = _check_login(principal)
+    if error:
+        return error
+    if not isinstance(code, str):
+        return Result(False, 'invalid_input', 'Invalid course code.', None)
+    code = code.strip().upper()
+    if not 1 <= len(code) <= 20 or not code.isalnum():
+        return Result(False, 'invalid_input', 'Invalid course code.', None)
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    try:
+        with get_connection() as connection:
+            row = connection.execute(
+                'select section_id from sections where section_code = %s and term = %s',
+                (code, term),
+            ).fetchone()
+    except (Error, KeyError, ValueError):
+        return Result(False, 'internal_error', 'Unable to find the section.', None)
+
+    if row is None:
+        return Result(False, 'not_found', f'Course code {code} was not found in term {term}.', None)
+    return Result(True, 'ok', 'Section found.', row['section_id'])
 
 # ----------------
 # 我的課表
@@ -267,7 +308,19 @@ def _add_course(connection, user_id, section_id, auth_code):
     _check_conflict(connection, student_id, section_id, term)
     total = _check_credits(connection, student_id, section['credit'], term)
 
-    # 之前退選過就改回已選，否則新增
+    _enroll(connection, student_id, section_id)
+
+    # 選上了就從待選清單移走
+    connection.execute(
+        'delete from wishlists where student_id = %s and section_id = %s',
+        (student_id, section_id),
+    )
+    return total
+
+
+# 寫入選課紀錄 ( 加選、初選抽籤、必修預選共用 )
+# 之前退選過就改回已選，否則新增
+def _enroll(connection, student_id, section_id):
     connection.execute(
         '''
         insert into enrollments (student_id, section_id)
@@ -278,7 +331,6 @@ def _add_course(connection, user_id, section_id, auth_code):
         ''',
         (student_id, section_id),
     )
-    return total
 
 
 # 只有加退選階段可以加退選
@@ -497,12 +549,21 @@ def _drop_course(connection, user_id, section_id):
     if updated is None:
         raise _Reject('not_enrolled', 'You are not enrolled in this section.')
 
+    # 退選的課放回待選清單，之後想再加選比較方便
+    connection.execute(
+        'insert into wishlists (student_id, section_id) values (%s, %s) on conflict do nothing',
+        (student['student_id'], section_id),
+    )
+
 
 # ----------------
-# 選課階段 ( demo 用：每位學生自己切換 )
-# first: 初選  add-drop: 加退選
+# 選課階段 ( demo 用：每位學生自己切換，只會改到自己的資料 )
+# first: 初選 → add-drop: 加退選 ( 切換時進行初選抽籤 )
+# 只能往前切換；要回到初選用 reset_phase
 # ----------------
 PHASES = ('first', 'add-drop')
+
+WIN_RATE = 0.9          # 初選中籤機率 ( demo 用，每位學生各自抽，不互相影響 )
 
 
 # 查目前階段，沒有資料就當作初選
@@ -534,8 +595,9 @@ def get_phase(principal, term):
     return Result(True, 'ok', 'Phase loaded.', row['phase'] or 'first')
 
 
-# 切換階段
-# TODO: 切到 add-drop 時進行初選抽籤 ( first_round_choices → enrollments )
+# 切換階段 ( 只能往前：first → add-drop )
+# 切到 add-drop 時抽籤，抽籤和切換在同一個 transaction，失敗就一起 rollback
+# data: {'phase': 'add-drop', 'lottery': {'won': [...], 'lost': [...]}}
 def set_phase(principal, term, phase):
     error = _check_student(principal)
     if error:
@@ -545,28 +607,766 @@ def set_phase(principal, term, phase):
     if phase not in PHASES:
         return Result(False, 'invalid_input', 'Phase must be first or add-drop.', None)
 
-    try:
-        with get_connection() as connection:
-            # 和加退選一樣，先鎖學生，避免切換時同時在加選
-            student = connection.execute(
-                'select student_id from students where user_id = %s for update',
-                (principal.user_id,),
-            ).fetchone()
-            if student is None:
-                return Result(False, 'forbidden', 'A student profile is required.', None)
+    # 死結或序列化衝突時重試，最多三次 ( 和 add_course 相同 )
+    for _ in range(3):
+        try:
+            with get_connection() as connection:
+                data = _set_phase(connection, principal.user_id, term, phase)
 
-            # 主鍵是 (student_id, term)：有資料就更新，沒有就新增
-            # excluded.phase = 這次想插入的值
+            message = f'Phase changed to {phase}.'
+            if data['lottery'] is not None:
+                message += f" Lottery: {len(data['lottery']['won'])} won, {len(data['lottery']['lost'])} lost."
+            return Result(True, 'ok', message, data)
+
+        except _Reject as e:        # 規則不通過
+            return Result(False, e.code, e.msg, None)
+
+        except (DeadlockDetected, SerializationFailure):         # 和別人同時操作造成死結，重試
+            continue
+
+        except (Error, KeyError, ValueError):        # 其他資料庫錯誤
+            return Result(False, 'internal_error', 'Unable to change the phase.', None)
+
+    return Result(False, 'retryable_conflict', 'Unable to change the phase after three attempts.', None)
+
+
+def _set_phase(connection, user_id, term, phase):
+    student = _lock_student(connection, user_id)
+    current = _current_phase(connection, student['student_id'], term)
+
+    # 已經在這個階段 → 不用做事
+    if phase == current:
+        return {'phase': phase, 'lottery': None}
+
+    # 不能從加退選切回初選
+    if phase == 'first':
+        raise _Reject('invalid_input', 'Phases only move forward. Use reset to go back to the first round.')
+
+    # first → add-drop：先抽籤再切換
+    lottery = _run_lottery(connection, student['student_id'], student['dept_code'], term)
+    _save_phase(connection, student['student_id'], term, phase)
+    return {'phase': phase, 'lottery': lottery}
+
+
+# 重置我的選課 ( 回到初選 )
+# 清掉這學期的選課結果、志願結果改回待分發、用過的授權碼還回去，再重新預選必修
+# 待選清單和志願本身保留，所以可以再抽一次
+def reset_phase(principal, term):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    for _ in range(3):
+        try:
+            with get_connection() as connection:
+                data = _reset_phase(connection, principal.user_id, term)
+            return Result(True, 'ok',
+                          f"Reset to the first round. {len(data['required'])} required courses pre-enrolled.", data)
+
+        except _Reject as e:
+            return Result(False, e.code, e.msg, None)
+
+        except (DeadlockDetected, SerializationFailure):
+            continue
+
+        except (Error, KeyError, ValueError):
+            return Result(False, 'internal_error', 'Unable to reset your registration.', None)
+
+    return Result(False, 'retryable_conflict', 'Unable to reset after three attempts.', None)
+
+
+def _reset_phase(connection, user_id, term):
+    student_id = _lock_student(connection, user_id)['student_id']
+    params = {'student_id': student_id, 'term': term}
+
+    # 1. 這學期的選課紀錄全部刪除 ( 含加退選加的、退選過的 )
+    connection.execute(
+        '''
+        delete from enrollments as e
+        using sections as sec
+        where sec.section_id = e.section_id
+          and e.student_id = %(student_id)s
+          and sec.term = %(term)s
+        ''',
+        params,
+    )
+
+    # 2. 抽籤時放回待選清單的未中選志願 → 從待選清單移除 ( 志願本身保留 )
+    connection.execute(
+        '''
+        delete from wishlists as w
+        using first_round_choices as ch, sections as sec
+        where ch.student_id = w.student_id
+          and ch.section_id = w.section_id
+          and sec.section_id = w.section_id
+          and w.student_id = %(student_id)s
+          and sec.term = %(term)s
+        ''',
+        params,
+    )
+
+    # 3. 志願結果改回待分發
+    connection.execute(
+        '''
+        update first_round_choices as ch
+        set result = 'pending'
+        from sections as sec
+        where sec.section_id = ch.section_id
+          and ch.student_id = %(student_id)s
+          and sec.term = %(term)s
+        ''',
+        params,
+    )
+
+    # 4. 自己用過的授權碼還回去，可以再用一次
+    connection.execute(
+        '''
+        update authorization_codes as a
+        set used_by = null, used_at = null
+        from sections as sec
+        where sec.section_id = a.section_id
+          and a.used_by = %(student_id)s
+          and sec.term = %(term)s
+        ''',
+        params,
+    )
+
+    # 5. 重新預選必修，回到初選
+    required = preenroll_required(connection, student_id, term)
+    _save_phase(connection, student_id, term, 'first')
+    return {'phase': 'first', 'required': required}
+
+
+# ----------------
+# 初選抽籤
+# 依志願序一門一門抽：90% 中籤，中籤後還要通過選課規則才算選上
+# 不檢查人數上限：每位學生各自抽，不會因為別人先抽中而額滿 ( demo 用 )
+# 回傳 {'won': [課程...], 'lost': [課程 + reason...]}
+# ----------------
+def _run_lottery(connection, student_id, student_dept_code, term):
+    choices = connection.execute(
+        '''
+        select ch.section_id, sec.course_id, sec.section_code, sec.enroll_scope,
+               c.title, c.title_en, c.credit, d.dept_code
+        from first_round_choices as ch
+        join sections as sec on sec.section_id = ch.section_id
+        join courses as c on c.course_id = sec.course_id
+        join departments as d on d.dept_id = c.dept_id
+        where ch.student_id = %s
+          and sec.term = %s
+        order by ch.priority
+        ''',
+        (student_id, term),
+    ).fetchall()
+
+    won, lost = [], []
+    for choice in choices:
+        section_id = choice['section_id']
+        course = {
+            'section_id': section_id,
+            'section_code': choice['section_code'],
+            'title': choice['title'],
+            'title_en': choice['title_en'],
+        }
+        try:
+            if random.random() >= WIN_RATE:
+                raise _Reject('not_drawn', 'Not drawn in the lottery.')
+            # 中籤 → 跟加選一樣檢查規則 ( 人數上限除外 )
+            _check_scope(choice['enroll_scope'], student_dept_code, choice['dept_code'])
+            _check_eligible(connection, student_id, section_id)
+            _check_not_enrolled(connection, student_id, section_id, choice['course_id'], term)
+            _check_conflict(connection, student_id, section_id, term)
+            _check_credits(connection, student_id, choice['credit'], term)
+
+        except _Reject as e:
+            # 未中選 → 結果記為 failed，放回待選清單，加退選時可以直接加選
+            _set_choice_result(connection, student_id, section_id, 'failed')
             connection.execute(
                 '''
-                insert into term_phases (student_id, term, phase)
-                values (%s, %s, %s)
-                on conflict (student_id, term) do update
-                set phase = excluded.phase, updated_at = current_timestamp
+                insert into wishlists (student_id, section_id)
+                values (%s, %s)
+                on conflict do nothing
                 ''',
-                (student['student_id'], term, phase),
+                (student_id, section_id),
             )
-    except (Error, KeyError, ValueError):
-        return Result(False, 'internal_error', 'Unable to change the phase.', None)
+            lost.append({**course, 'reason': e.code})
+            continue
 
-    return Result(True, 'ok', f'Phase changed to {phase}.', phase)
+        # 選上
+        _enroll(connection, student_id, section_id)
+        _set_choice_result(connection, student_id, section_id, 'success')
+        won.append(course)
+
+    return {'won': won, 'lost': lost}
+
+
+def _set_choice_result(connection, student_id, section_id, result):
+    connection.execute(
+        'update first_round_choices set result = %s where student_id = %s and section_id = %s',
+        (result, student_id, section_id),
+    )
+
+
+# ----------------
+# 必修預選
+# 系上幫學生先選好本系開的必修課：
+#   符合可選班級 ( is_eligible ) 的班「只有一班」才預選；
+#   有多班符合 ( ex: 物理(上) 006 / 008 / 010 ) 沒辦法決定，留給學生初選自己選
+# 「不開放電腦選課」只限制學生自己選，預選不受影響；衝堂、18 學分仍然要檢查
+# seed.py 匯入資料、reset_phase 重置時呼叫 ( 不檢查登入，由呼叫的人負責 )
+# connection 傳 psycopg 的 connection 或 cursor 都可以
+# 回傳預選的課程 list
+# ----------------
+def preenroll_required(connection, student_id, term):
+    rows = connection.execute(
+        '''
+        select sec.section_id, sec.course_id, sec.section_code,
+               c.title, c.title_en, c.credit
+        from students as s
+        join departments as d on d.dept_code = s.dept_code
+        join courses as c on c.dept_id = d.dept_id and c.is_required
+        join sections as sec on sec.course_id = c.course_id and sec.term = %(term)s
+        where s.student_id = %(student_id)s
+          and is_eligible(s.student_id, sec.section_id)
+          -- 同一門課符合的班只有這一班
+          and (
+              select count(*)
+              from sections as other
+              where other.course_id = c.course_id
+                and other.term = %(term)s
+                and is_eligible(s.student_id, other.section_id)
+          ) = 1
+        order by c.course_code
+        ''',
+        {'student_id': student_id, 'term': term},
+    ).fetchall()
+
+    added = []
+    for row in rows:
+        try:
+            _check_not_enrolled(connection, student_id, row['section_id'], row['course_id'], term)
+            _check_conflict(connection, student_id, row['section_id'], term)
+            _check_credits(connection, student_id, row['credit'], term)
+        except _Reject:
+            continue        # 衝堂或超過學分就不預選
+        _enroll(connection, student_id, row['section_id'])
+        added.append({
+            'section_id': row['section_id'],
+            'section_code': row['section_code'],
+            'title': row['title'],
+            'title_en': row['title_en'],
+        })
+    return added
+
+
+# ----------------
+# 階段用的小函式
+# ----------------
+
+# 鎖住學生 ( 和加退選排隊 )，回傳 student_id、dept_code
+def _lock_student(connection, user_id):
+    student = connection.execute(
+        'select student_id, dept_code from students where user_id = %s for update',
+        (user_id,),
+    ).fetchone()
+    if student is None:
+        raise _Reject('forbidden', 'A student profile is required.')
+    return student
+
+
+# 目前階段，沒有資料就當作初選
+def _current_phase(connection, student_id, term):
+    row = connection.execute(
+        'select phase from term_phases where student_id = %s and term = %s',
+        (student_id, term),
+    ).fetchone()
+    return row['phase'] if row else 'first'
+
+
+# 主鍵是 (student_id, term)：有資料就更新，沒有就新增
+# excluded.phase = 這次想插入的值
+def _save_phase(connection, student_id, term, phase):
+    connection.execute(
+        '''
+        insert into term_phases (student_id, term, phase)
+        values (%s, %s, %s)
+        on conflict (student_id, term) do update
+        set phase = excluded.phase, updated_at = current_timestamp
+        ''',
+        (student_id, term, phase),
+    )
+
+
+# =====================================================================
+# 以下給網頁用：待選清單、初選志願、選課清單 ( 功課表 )
+# 回傳 dict，欄位比 CourseSection 多 ( 教師、節次文字、教室、可選班級 )
+# =====================================================================
+
+MAX_CHOICES = 20        # 初選志願最多 20 個 ( schema: priority between 1 and 20 )
+
+# 不能加入待選清單時的訊息 ( _blocked_reasons 的原因 code → 英文訊息 )
+BLOCKED_MESSAGES = {
+    'already_enrolled': 'You are already enrolled in this section.',
+    'duplicate_course': 'You are already enrolled in another section of this course.',
+    'section_closed': 'This section is not open for online registration.',
+    'code_required': 'This section requires an authorization code.',
+    'dept_only': 'This section is restricted to students of the offering department.',
+    'not_eligible': 'You do not meet the class restrictions of this section (department, year or student number).',
+}
+
+DAY_LETTERS = 'MTWRFSU'  # day_of_week 1 ~ 7 → M T W R F S U
+
+
+# ----------------
+# 共用：一次查多個班級的明細，依傳入的 section_ids 順序回傳
+# ----------------
+def _course_details(connection, section_ids):
+    if not section_ids:
+        return []
+    rows = connection.execute(
+        '''
+        select sec.section_id, sec.section_code, sec.term,
+               c.title, c.title_en, c.credit as credits, c.is_required,
+               sec.capacity, sec.enroll_scope, sec.note,
+               d.class_name as dept_name,
+               -- 已選人數
+               (select count(*) from enrollments as e
+                where e.section_id = sec.section_id and e.status = 'enrolled') as enrolled_count,
+               -- 授課教師 ex: 王祥、李四
+               (select string_agg(i.name, '、' order by i.name)
+                from section_instructors as si
+                join instructors as i on i.instructor_id = si.instructor_id
+                where si.section_id = sec.section_id) as instructors,
+               -- 上課節次 ex: M3 M4 W2 ( 依星期、節次排序 )
+               (select string_agg(substr(%s, m.day_of_week, 1) || m.period_code, ' '
+                                  order by m.day_of_week, p.sort_order)
+                from schedules as m
+                join periods as p on p.period_code = m.period_code
+                where m.section_id = sec.section_id) as times,
+               -- 教室 ex: TR-313
+               (select string_agg(distinct m.room, '、')
+                from schedules as m
+                where m.section_id = sec.section_id) as rooms,
+               -- 可選班級 ex: 四資工系二甲
+               (select string_agg(r.label, '、' order by r.rule_id)
+                from section_eligible_classes as r
+                where r.section_id = sec.section_id) as eligible_classes
+        from sections as sec
+        join courses as c on c.course_id = sec.course_id
+        join departments as d on d.dept_id = c.dept_id
+        where sec.section_id = any(%s)
+        ''',
+        (DAY_LETTERS, list(section_ids)),
+    ).fetchall()
+    by_id = {row['section_id']: dict(row) for row in rows}
+    return [by_id[i] for i in section_ids if i in by_id]
+
+
+# 這位學生不能選的原因：{section_id: 原因 code}，可以選的不會出現在結果裡
+# 原因和加選、登記志願的檢查一致：已選上、同課程已選其他班、不開放、需授權碼、限本系、不符合可選班級
+def _blocked_reasons(connection, student_id, section_ids):
+    if not section_ids:
+        return {}
+    rows = connection.execute(
+        '''
+        select sec.section_id,
+               case
+                   when exists (select 1 from enrollments as e
+                                where e.student_id = s.student_id and e.section_id = sec.section_id
+                                  and e.status = 'enrolled') then 'already_enrolled'
+                   when exists (select 1 from enrollments as e
+                                join sections as other on other.section_id = e.section_id
+                                where e.student_id = s.student_id and e.status = 'enrolled'
+                                  and other.course_id = sec.course_id and other.term = sec.term) then 'duplicate_course'
+                   when sec.enroll_scope = 'closed' then 'section_closed'
+                   when sec.enroll_scope = 'code_only' then 'code_required'
+                   when sec.enroll_scope = 'dept' and d.dept_code <> s.dept_code then 'dept_only'
+                   when not is_eligible(s.student_id, sec.section_id) then 'not_eligible'
+               end as reason
+        from sections as sec
+        join courses as c on c.course_id = sec.course_id
+        join departments as d on d.dept_id = c.dept_id
+        cross join students as s
+        where s.student_id = %s
+          and sec.section_id = any(%s)
+        ''',
+        (student_id, list(section_ids)),
+    ).fetchall()
+    return {row['section_id']: row['reason'] for row in rows if row['reason']}
+
+
+# 在課程明細加上 blocked 欄位 ( None: 可以選 )
+def _with_blocked(connection, student_id, details):
+    reasons = _blocked_reasons(connection, student_id, [d['section_id'] for d in details])
+    for detail in details:
+        detail['blocked'] = reasons.get(detail['section_id'])
+    return details
+
+
+# 讀取用：開連線、執行 work(connection)，錯誤統一回傳 internal_error
+def _read(work, failure):
+    try:
+        with get_connection() as connection:
+            return work(connection)
+    except _Reject as e:
+        return Result(False, e.code, e.msg, None)
+    except (Error, KeyError, ValueError):
+        return Result(False, 'internal_error', failure, None)
+
+
+# 修改用：和 add_course 一樣，死結時重試三次
+# work(connection) 回傳 Result；正常離開 with → commit，丟出 _Reject → rollback
+def _write(work, failure):
+    for _ in range(3):
+        try:
+            with get_connection() as connection:
+                return work(connection)
+        except _Reject as e:
+            return Result(False, e.code, e.msg, None)
+        except (DeadlockDetected, SerializationFailure):
+            continue
+        except (Error, KeyError, ValueError):
+            return Result(False, 'internal_error', failure, None)
+    return Result(False, 'retryable_conflict', failure + ' Please try again.', None)
+
+
+# 查學生 ( 不鎖 )
+def _student_of(connection, user_id):
+    student = connection.execute(
+        'select student_id, dept_code from students where user_id = %s',
+        (user_id,),
+    ).fetchone()
+    if student is None:
+        raise _Reject('forbidden', 'A student profile is required.')
+    return student
+
+
+# 查班級 ( 學期、課程、選課範圍、開課系所 )
+def _section_info(connection, section_id):
+    section = connection.execute(
+        '''
+        select sec.section_id, sec.section_code, sec.course_id, sec.term, sec.enroll_scope,
+               c.title, d.dept_code
+        from sections as sec
+        join courses as c on c.course_id = sec.course_id
+        join departments as d on d.dept_id = c.dept_id
+        where sec.section_id = %s
+        ''',
+        (section_id,),
+    ).fetchone()
+    if section is None:
+        raise _Reject('not_found', 'Section not found.')
+    return section
+
+
+# 只有初選階段可以登記、修改志願
+def _require_first_phase(connection, student_id, term):
+    if _current_phase(connection, student_id, term) != 'first':
+        raise _Reject('wrong_phase', 'First-round choices can only be changed during the first round.')
+
+
+# ----------------
+# 待選清單 ( 任何階段都可以加入、移除 )
+# ----------------
+def list_wishlist(principal, term):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    def work(connection):
+        student = _student_of(connection, principal.user_id)
+        rows = connection.execute(
+            '''
+            select w.section_id
+            from wishlists as w
+            join sections as sec on sec.section_id = w.section_id
+            where w.student_id = %s and sec.term = %s
+            order by w.added_at, sec.section_code
+            ''',
+            (student['student_id'], term),
+        ).fetchall()
+        details = _course_details(connection, [r['section_id'] for r in rows])
+        return Result(True, 'ok', 'Wishlist loaded.', _with_blocked(connection, student['student_id'], details))
+
+    return _read(work, 'Unable to load your wishlist.')
+
+
+def add_to_wishlist(principal, section_id):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id):
+        return Result(False, 'invalid_input', 'Invalid section ID.', None)
+
+    def work(connection):
+        student_id = _lock_student(connection, principal.user_id)['student_id']
+        section = _section_info(connection, section_id)
+
+        # 已經在志願裡就不用再放待選
+        in_choices = connection.execute(
+            'select 1 from first_round_choices where student_id = %s and section_id = %s',
+            (student_id, section_id),
+        ).fetchone()
+        if in_choices:
+            raise _Reject('already_in_list', 'This section is already in your first-round choices.')
+
+        # 不能選的課不放進待選清單 ( 原因和加選、登記志願的檢查一致 )
+        reason = _blocked_reasons(connection, student_id, [section_id]).get(section_id)
+        if reason:
+            raise _Reject(reason, BLOCKED_MESSAGES[reason])
+
+        inserted = connection.execute(
+            '''
+            insert into wishlists (student_id, section_id)
+            values (%s, %s)
+            on conflict do nothing
+            returning section_id
+            ''',
+            (student_id, section_id),
+        ).fetchone()
+        if inserted is None:
+            raise _Reject('already_in_list', 'This section is already in your wishlist.')
+        return Result(True, 'ok', f"Added {section['section_code']} to your wishlist.", None)
+
+    return _write(work, 'Unable to update your wishlist.')
+
+
+def remove_from_wishlist(principal, section_id):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id):
+        return Result(False, 'invalid_input', 'Invalid section ID.', None)
+
+    def work(connection):
+        student_id = _lock_student(connection, principal.user_id)['student_id']
+        deleted = connection.execute(
+            'delete from wishlists where student_id = %s and section_id = %s returning section_id',
+            (student_id, section_id),
+        ).fetchone()
+        if deleted is None:
+            raise _Reject('not_found', 'This section is not in your wishlist.')
+        return Result(True, 'ok', 'Removed from your wishlist.', None)
+
+    return _write(work, 'Unable to update your wishlist.')
+
+
+# ----------------
+# 初選志願 ( 只有初選階段可以修改 )
+# 志願序 priority 從 1 開始連號；登記時從待選清單移過來，取消時放回待選清單
+# ----------------
+def list_choices(principal, term):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    def work(connection):
+        student = _student_of(connection, principal.user_id)
+        rows = connection.execute(
+            '''
+            select ch.section_id, ch.priority, ch.result
+            from first_round_choices as ch
+            join sections as sec on sec.section_id = ch.section_id
+            where ch.student_id = %s and sec.term = %s
+            order by ch.priority
+            ''',
+            (student['student_id'], term),
+        ).fetchall()
+        details = _course_details(connection, [r['section_id'] for r in rows])
+        # 加上志願序和抽籤結果 ( pending / success / failed )
+        for detail, row in zip(details, rows):
+            detail['priority'] = row['priority']
+            detail['result'] = row['result']
+        return Result(True, 'ok', 'Choices loaded.', details)
+
+    return _read(work, 'Unable to load your choices.')
+
+
+def add_choice(principal, section_id):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id):
+        return Result(False, 'invalid_input', 'Invalid section ID.', None)
+
+    def work(connection):
+        student = _lock_student(connection, principal.user_id)
+        student_id = student['student_id']
+        section = _section_info(connection, section_id)
+        term = section['term']
+        _require_first_phase(connection, student_id, term)
+
+        # 已經登記過這一班
+        exists = connection.execute(
+            'select 1 from first_round_choices where student_id = %s and section_id = %s',
+            (student_id, section_id),
+        ).fetchone()
+        if exists:
+            raise _Reject('already_in_list', 'This section is already in your choices.')
+
+        # 選課範圍、分班規則 ( 不符合的登記了也抽不到，先擋下來 )
+        _check_scope(section['enroll_scope'], student['dept_code'], section['dept_code'])
+        _check_eligible(connection, student_id, section_id)
+
+        # 已經選上同一門課 ( ex: 必修預選 )
+        _check_not_enrolled(connection, student_id, section_id, section['course_id'], term)
+
+        # 同一門課的其他班已經在志願裡
+        same_course = connection.execute(
+            '''
+            select sec.section_code
+            from first_round_choices as ch
+            join sections as sec on sec.section_id = ch.section_id
+            where ch.student_id = %s and sec.course_id = %s and sec.term = %s
+            ''',
+            (student_id, section['course_id'], term),
+        ).fetchone()
+        if same_course:
+            raise _Reject('duplicate_course',
+                          f"Another section ({same_course['section_code']}) of this course is already in your choices.")
+
+        # 排在最後一個志願
+        count = connection.execute(
+            'select count(*) as n from first_round_choices where student_id = %s',
+            (student_id,),
+        ).fetchone()['n']
+        if count >= MAX_CHOICES:
+            raise _Reject('invalid_input', f'You can register at most {MAX_CHOICES} choices.')
+
+        connection.execute(
+            'insert into first_round_choices (student_id, section_id, priority) values (%s, %s, %s)',
+            (student_id, section_id, count + 1),
+        )
+        # 從待選清單移走
+        connection.execute(
+            'delete from wishlists where student_id = %s and section_id = %s',
+            (student_id, section_id),
+        )
+        return Result(True, 'ok', f"Registered {section['section_code']} as choice {count + 1}.",
+                      {'section_id': section_id, 'priority': count + 1})
+
+    return _write(work, 'Unable to register the choice.')
+
+
+def remove_choice(principal, section_id):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id):
+        return Result(False, 'invalid_input', 'Invalid section ID.', None)
+
+    def work(connection):
+        student_id = _lock_student(connection, principal.user_id)['student_id']
+        section = _section_info(connection, section_id)
+        _require_first_phase(connection, student_id, section['term'])
+
+        deleted = connection.execute(
+            '''
+            delete from first_round_choices
+            where student_id = %s and section_id = %s
+            returning priority
+            ''',
+            (student_id, section_id),
+        ).fetchone()
+        if deleted is None:
+            raise _Reject('not_found', 'This section is not in your choices.')
+
+        # 後面的志願往前補 ( priority 的 unique 是 deferrable，commit 時才檢查 )
+        connection.execute(
+            'update first_round_choices set priority = priority - 1 where student_id = %s and priority > %s',
+            (student_id, deleted['priority']),
+        )
+        # 放回待選清單
+        connection.execute(
+            'insert into wishlists (student_id, section_id) values (%s, %s) on conflict do nothing',
+            (student_id, section_id),
+        )
+        return Result(True, 'ok', 'Choice removed and returned to your wishlist.', None)
+
+    return _write(work, 'Unable to remove the choice.')
+
+
+# 調整志願序：direction = 'up' ( 往前 ) / 'down' ( 往後 )，和相鄰的志願交換
+def move_choice(principal, section_id, direction):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id) or direction not in ('up', 'down'):
+        return Result(False, 'invalid_input', 'Invalid section ID or direction.', None)
+
+    def work(connection):
+        student_id = _lock_student(connection, principal.user_id)['student_id']
+        section = _section_info(connection, section_id)
+        _require_first_phase(connection, student_id, section['term'])
+
+        row = connection.execute(
+            'select priority from first_round_choices where student_id = %s and section_id = %s',
+            (student_id, section_id),
+        ).fetchone()
+        if row is None:
+            raise _Reject('not_found', 'This section is not in your choices.')
+
+        current = row['priority']
+        target = current - 1 if direction == 'up' else current + 1
+
+        # 先確認相鄰的志願存在 ( 已經是第一個或最後一個就不能再移 )
+        neighbor = connection.execute(
+            'select 1 from first_round_choices where student_id = %s and priority = %s',
+            (student_id, target),
+        ).fetchone()
+        if neighbor is None:
+            raise _Reject('invalid_input', 'This choice cannot move further.')
+
+        # 兩個志願交換順序
+        connection.execute(
+            '''
+            update first_round_choices
+            set priority = case when priority = %(current)s then %(target)s else %(current)s end
+            where student_id = %(student_id)s and priority in (%(current)s, %(target)s)
+            ''',
+            {'student_id': student_id, 'current': current, 'target': target},
+        )
+        return Result(True, 'ok', 'Choice order updated.', None)
+
+    return _write(work, 'Unable to reorder the choices.')
+
+
+# ----------------
+# 選課清單 ( 功課表用 )：已選上的課 + 總學分 + 節次時間
+# ----------------
+def list_course_table(principal, term):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    def work(connection):
+        student = _student_of(connection, principal.user_id)
+        rows = connection.execute(
+            '''
+            select e.section_id
+            from enrollments as e
+            join sections as sec on sec.section_id = e.section_id
+            where e.student_id = %s and e.status = 'enrolled' and sec.term = %s
+            order by sec.section_code
+            ''',
+            (student['student_id'], term),
+        ).fetchall()
+        courses = _course_details(connection, [r['section_id'] for r in rows])
+        periods = connection.execute(
+            'select period_code, start_time, end_time from periods order by sort_order'
+        ).fetchall()
+        return Result(True, 'ok', 'Course table loaded.', {
+            'courses': courses,
+            'total_credits': sum(c['credits'] for c in courses),
+            'periods': [dict(p) for p in periods],
+        })
+
+    return _read(work, 'Unable to load your course table.')

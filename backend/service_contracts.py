@@ -31,6 +31,7 @@ ResultCode = Literal[
     "dept_only",
     "invalid_code",
     "code_used",
+    "already_in_list",      # 已經在待選清單 / 初選志願裡
 ]
 T = TypeVar("T")
 
