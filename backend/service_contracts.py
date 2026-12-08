@@ -8,6 +8,7 @@ Role = Literal["student", "instructor"]
 EnrollmentStatus = Literal["enrolled", "dropped"]
 RosterStatusFilter = Literal["enrolled", "dropped", "all"]
 ResultCode = Literal[
+    # instructor end
     "ok",
     "unauthenticated",
     "forbidden",
@@ -20,6 +21,16 @@ ResultCode = Literal[
     "schedule_conflict",
     "retryable_conflict",
     "internal_error",
+
+    # student end
+    "wrong_phase",
+    "not_eligible",
+    "section_full",
+    "section_closed",
+    "code_required",
+    "dept_only",
+    "invalid_code",
+    "code_used",
 ]
 T = TypeVar("T")
 
@@ -48,6 +59,9 @@ class CourseEnrollment:
     term: str
     section_number: str
     grade: Decimal | None
+    # 學生端新增 ( 放最後並給預設值，不影響原本按位置建立的地方 )
+    section_code: str = ""          # 完整課碼 ex: CS2002301 ( course_code 只有前六碼 CS2002 )
+    title_en: str = ""              # 英文課名，agent 用
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +90,11 @@ class CourseSection:
     section_number: str
     term: str
     schedules: list[MeetingSchedule]
+    # 學生端新增 ( 放最後並給預設值，B 的測試按位置傳前 7 個參數不受影響 )
+    section_code: str = ""          # 完整課碼 ex: CS2002301 ( course_code 只有前六碼 CS2002 )
+    title_en: str = ""              # 英文課名，agent 比對用
+    capacity: int | None = None     # 人數上限 ( None: 不限 )
+    enrolled_count: int = 0         # 目前已選人數
 
 
 @dataclass(frozen=True, slots=True)
