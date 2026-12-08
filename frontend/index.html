@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <title>首頁 - 國立臺灣科技大學選課系統（模擬）</title>
+
+    <!-- 這頁用 Bootstrap 3（login.html 是 Bootstrap 5，兩頁各用各的） -->
+    <link rel="stylesheet" href="static/lib/bootstrap3/css/ntust.css" />
+</head>
+
+<body>
+
+    <div class="row" style="height:70px;">
+        <nav class="navbar navbar-default navbar-fixed-top label-warning">
+
+            <div class="container-fluid">
+                <!-- Brand and toggle get grouped for better mobile display -->
+                <div class="navbar-header">
+                    <button type="button" class="navbar-toggle collapsed" data-toggle="collapse" data-target="#navigation" aria-expanded="false">
+                        <span class="sr-only">Toggle navigation</span>
+                        <span class="icon-bar"></span>
+                        <span class="icon-bar"></span>
+                        <span class="icon-bar"></span>
+                    </button>
+                    <span class="text-success">
+                        <a class="navbar-brand" href="index.html">國立臺灣科技大學選課系統</a>
+                    </span>
+                </div>
+
+                <!-- Collect the nav links, forms, and other content for toggling -->
+                <!-- TODO: 依學生目前的階段，把不開放的項目加上 class="disabled" -->
+                <div class="collapse navbar-collapse" id="navigation">
+                    <ul class="nav navbar-nav">
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" style="font-size:18px;"><span class="text-success">初選選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px; text-align:left;" href="first_round.html">初選登記選課</a></li>
+                            </ul>
+                        </li>
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" style="font-size:18px;"><span class="text-success">加退選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px; text-align:left;" href="add_drop.html">加退選課</a></li>
+                            </ul>
+                        </li>
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" style="font-size:18px;"><span class="text-success">授權碼選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px; text-align:left;" href="auth_code.html">授權碼選課</a></li>
+                            </ul>
+                        </li>
+                        <li>
+                            <a href="course_list.html" style="font-size:18px;"><span class="text-success">選課清單</span></a>
+                        </li>
+                    </ul>
+
+                    <ul class="nav navbar-nav navbar-right">
+                        <li class="dropdown">
+                            <!-- TODO: 換成登入學生的姓名和身分（從資料庫讀） -->
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" style="font-size:18px;"><span class="text-success">學生姓名</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li>
+                                    <a href="#" style="font-size:18px; pointer-events: none;"><span>選課身份</span></a>
+                                </li>
+                                <li class="divider"></li>
+                                <li>
+                                    <a href="#" style="font-size:18px; pointer-events: none;"><span>學士班 ○○系 ○年級</span></a>
+                                </li>
+                            </ul>
+                        </li>
+                        <li>
+                            <a href="login.html" style="font-size:18px;"><span class="text-success">登出</span></a>
+                        </li>
+                    </ul>
+                </div>
+            </div><!-- /.container-fluid -->
+
+        </nav>
+    </div>
+
+    <div class="row">
+        <div class="col-md-offset-2 col-md-8 panel panel-default">
+            <h3>選課系統（模擬）</h3>
+            <p>請由上方選單進入各項選課功能。</p>
+        </div>
+    </div>
+
+    <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
+    <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
+</body>
+
+</html>

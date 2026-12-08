@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>授權碼選課 - 國立臺灣科技大學選課系統（模擬）</title>
+
+    <link rel="stylesheet" href="static/lib/bootstrap3/css/ntust.css" />
+    <link rel="stylesheet" href="static/css/course.css" />
+</head>
+
+<body>
+
+    <!-- ===== 導覽列（和 index.html 一樣） ===== -->
+    <div class="row" style="height:70px;">
+        <nav class="navbar navbar-default navbar-fixed-top label-warning">
+            <div class="container-fluid">
+                <div class="navbar-header">
+                    <button type="button" class="navbar-toggle collapsed" data-toggle="collapse" data-target="#navigation" aria-expanded="false">
+                        <span class="sr-only">Toggle navigation</span>
+                        <span class="icon-bar"></span><span class="icon-bar"></span><span class="icon-bar"></span>
+                    </button>
+                    <span class="text-success"><a class="navbar-brand" href="index.html">國立臺灣科技大學選課系統</a></span>
+                </div>
+                <div class="collapse navbar-collapse" id="navigation">
+                    <ul class="nav navbar-nav">
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" style="font-size:18px;"><span class="text-success">初選選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px;" href="first_round.html">初選登記選課</a></li>
+                            </ul>
+                        </li>
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" style="font-size:18px;"><span class="text-success">加退選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px;" href="add_drop.html">加退選課</a></li>
+                            </ul>
+                        </li>
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" style="font-size:18px;"><span class="text-success">授權碼選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px;" href="auth_code.html">授權碼選課</a></li>
+                            </ul>
+                        </li>
+                        <li><a href="course_list.html" style="font-size:18px;"><span class="text-success">選課清單</span></a></li>
+                    </ul>
+                    <ul class="nav navbar-nav navbar-right">
+                        <!-- TODO: 換成登入學生的姓名 -->
+                        <li><a href="#" style="font-size:18px; pointer-events:none;"><span class="text-success">學生姓名</span></a></li>
+                        <li><a href="login.html" style="font-size:18px;"><span class="text-success">登出</span></a></li>
+                    </ul>
+                </div>
+            </div>
+        </nav>
+    </div>
+
+    <!-- ===== 頁面內容 ===== -->
+    <div class="row">
+        <div class="col-md-offset-1 col-md-10">
+
+            <!-- 操作結果訊息（由 showMessage() 顯示） -->
+            <div id="message" class="alert"></div>
+
+            <!-- 輸入課碼和授權碼 -->
+            <form class="form-inline code-form" id="authForm">
+                <label for="codeInput">課碼：</label>
+                <input type="text" class="form-control" id="codeInput" placeholder="例：CS4993701">
+                <label for="authInput">授權碼：</label>
+                <input type="text" class="form-control" id="authInput" placeholder="8 碼授權碼">
+                <button type="submit" class="btn btn-success">加選</button>
+            </form>
+            <p class="small text-muted">授權碼可以略過人數上限，但衝堂和 18 學分上限不能略過。每組授權碼只能用一次。</p>
+
+            <!-- Demo 用：列出可用的授權碼，點一下就帶入上面的輸入框 -->
+            <!-- 正式系統中授權碼是老師發給學生的，學生頁面不會列出來 -->
+            <span class="ntust-pill">Demo 授權碼（點選帶入）</span>
+            <table class="table-ntust" id="codeTable">
+                <thead>
+                    <tr><th>課碼</th><th>課程名稱</th><th>已選人數 / 限制人數</th><th>未使用授權碼</th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+
+            <!-- 已選上的課 -->
+            <span class="ntust-pill">選課清單</span>
+            <div class="total-credits" id="totalCredits"></div>
+            <table class="table-ntust" id="myTable">
+                <thead>
+                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課節次</th><th>教室</th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+
+            <div class="page-actions">
+                <button type="button" class="btn btn-default btn-sm" id="resetDemo">重設 Demo 資料</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
+    <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
+    <script src="static/js/courses.js"></script>
+    <script>
+        var state = loadState();
+
+        // 某門課還沒被用掉的授權碼
+        function unusedCodes(courseCode) {
+            return (AUTH_CODES[courseCode] || []).filter(function (a) {
+                return state.usedAuthCodes.indexOf(a) < 0;
+            });
+        }
+
+        // 重新畫兩個表格
+        function render() {
+            // Demo 授權碼
+            var codeRows = Object.keys(AUTH_CODES).map(function (courseCode) {
+                var c = findCourse(courseCode);
+                var codes = unusedCodes(courseCode);
+                return '<tr class="clickable js-fill" data-course="' + c.code + '" data-auth="' + (codes[0] || '') + '">' +
+                    '<td>' + c.code + '</td>' +
+                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + seatText(c, state) + '</td>' +
+                    '<td>' + (codes.length ? codes.join('、') : '<span class="text-muted">已用完</span>') + '</td>' +
+                    '</tr>';
+            });
+            $('#codeTable tbody').html(codeRows.join(''));
+
+            // 選課清單（只顯示，退選請到加退選頁）
+            var myRows = state.enrolled.map(function (code) {
+                var c = findCourse(code);
+                return '<tr>' +
+                    '<td>' + c.code + '</td>' +
+                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + c.credits + '</td>' +
+                    '<td>' + timeText(c) + '</td>' +
+                    '<td>' + c.room + '</td>' +
+                    '</tr>';
+            });
+            $('#myTable tbody').html(myRows.length ? myRows.join('') : emptyRow(5, '尚未選任何課程'));
+            $('#totalCredits').text('總學分：' + totalCredits(state.enrolled) + ' / ' + MAX_CREDITS);
+        }
+
+        // 用授權碼加選
+        // TODO: 之後改成 POST /api/me/enrollments（帶 auth_code），由後端檢查並把授權碼標記為已使用
+        function addWithAuthCode(code, authCode) {
+            var course = findCourse(code);
+            authCode = String(authCode || '').trim().toUpperCase();
+            if (!course) return showMessage('查無此課碼', false);
+            if (!authCode) return showMessage('請輸入授權碼', false);
+
+            // 1. 授權碼要屬於這門課，而且還沒被用過
+            if ((AUTH_CODES[course.code] || []).indexOf(authCode) < 0) {
+                return showMessage('授權碼錯誤，或不是這門課的授權碼', false);
+            }
+            if (state.usedAuthCodes.indexOf(authCode) >= 0) {
+                return showMessage('這組授權碼已經使用過了', false);
+            }
+
+            // 2. 一般檢查，但略過人數上限（true）
+            var error = checkEnroll(course, state, true);
+            if (error) return showMessage('加選失敗：' + error, false);
+
+            // 3. 加選成功，授權碼標記為已使用
+            state.enrolled.push(course.code);
+            state.usedAuthCodes.push(authCode);
+            state.wishlist = state.wishlist.filter(function (c) { return c !== course.code; });
+            state.choices = state.choices.filter(function (c) { return c !== course.code; });
+            saveState(state);
+            showMessage('授權碼加選成功：' + course.title, true);
+            $('#codeInput, #authInput').val('');
+            render();
+        }
+
+        $(function () {
+            render();
+
+            $('#authForm').on('submit', function (e) {
+                e.preventDefault();
+                addWithAuthCode($('#codeInput').val(), $('#authInput').val());
+            });
+
+            // 點 Demo 授權碼那一列：把課碼和第一組未使用的授權碼帶入輸入框
+            $(document).on('click', '.js-fill', function () {
+                $('#codeInput').val($(this).data('course'));
+                $('#authInput').val($(this).data('auth'));
+            });
+        });
+    </script>
+</body>
+</html>

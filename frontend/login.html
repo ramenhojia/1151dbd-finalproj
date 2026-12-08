@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>臺灣科技大學選課系統登入（模擬）</title>
+
+    <link rel="stylesheet" href="static/lib/bootstrap/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="static/lib/fontawesome/css/all.css" />
+    <link rel="stylesheet" href="static/css/site.css" />
+    <link rel="stylesheet" href="static/css/login.min.css" />
+</head>
+
+<body class="layout-root d-flex flex-column">
+    <main role="main" class="layout-body flex-grow-1">
+
+    <div class="wrapper login-page">
+
+        <header class="header d-flex align-items-start custom-header-gap">
+
+            <div class="left-panel d-flex flex-column align-items-center">
+
+                <div class="brand logo-top">
+                    
+                    <p class="logo">"臺灣科技大學選課系統登入（模擬）"</p>
+                </div>
+
+                <div class="boxesNoticeFont login-offsetNoticeFont">
+                </div>
+
+                <div class="boxes login-offset">
+                    <div class="loginbox">
+
+                        <!-- TODO: action 改成後端處理登入的路徑；後端用 Username / Password 這兩個名稱接收 -->
+                        <form method="POST" id="loginForm" action="/login">
+
+                            <div class="login">
+                                <p>帳號 Username</p>
+                                <label>
+                                    <input type="text" autocomplete="username" class="inputbox"
+                                           id="Username" name="Username" placeholder="請輸入帳號" required maxlength="100">
+                                    <span class="input-eng-translation left-5word">Please enter your username</span>
+                                </label>
+                            </div>
+
+                            <div class="login">
+                                <p>密碼 Password</p>
+                                <label class="password-wrapper">
+                                    <input type="password" autocomplete="current-password" class="inputbox"
+                                           id="Password" name="Password" placeholder="請輸入密碼" required maxlength="100">
+                                    <span class="input-eng-translation left-5word">Please enter your password</span>
+                                </label>
+                            </div>
+
+                            <button type="submit" id="loginButton">登入login</button>
+                        </form>
+
+                    </div>
+                </div>
+            </div>
+
+        </header>
+
+    </div>
+
+    </main>
+
+    <script>
+        // 原本由 Vue 處理：有輸入時隱藏英文提示、點眼睛切換顯示密碼
+        document.querySelectorAll('.loginbox input').forEach(function (input) {
+            var hint = input.parentElement.querySelector('.input-eng-translation');
+            function update() { hint.style.display = input.value ? 'none' : ''; }
+            input.addEventListener('input', update);
+            update();
+        });
+
+        var password = document.getElementById('Password');
+        var eye = document.getElementById('togglePassword');
+        function togglePassword() {
+            var show = password.type === 'password';
+            password.type = show ? 'text' : 'password';
+            eye.classList.toggle('fa-eye', !show);
+            eye.classList.toggle('fa-eye-slash', show);
+        }
+        eye.addEventListener('click', togglePassword);
+        eye.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePassword(); }
+        });
+    </script>
+</body>
+</html>

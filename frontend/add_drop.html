@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>加退選課 - 國立臺灣科技大學選課系統（模擬）</title>
+
+    <link rel="stylesheet" href="static/lib/bootstrap3/css/ntust.css" />
+    <link rel="stylesheet" href="static/css/course.css" />
+</head>
+
+<body>
+
+    <!-- ===== 導覽列（和 index.html 一樣） ===== -->
+    <div class="row" style="height:70px;">
+        <nav class="navbar navbar-default navbar-fixed-top label-warning">
+            <div class="container-fluid">
+                <div class="navbar-header">
+                    <button type="button" class="navbar-toggle collapsed" data-toggle="collapse" data-target="#navigation" aria-expanded="false">
+                        <span class="sr-only">Toggle navigation</span>
+                        <span class="icon-bar"></span><span class="icon-bar"></span><span class="icon-bar"></span>
+                    </button>
+                    <span class="text-success"><a class="navbar-brand" href="index.html">國立臺灣科技大學選課系統</a></span>
+                </div>
+                <div class="collapse navbar-collapse" id="navigation">
+                    <ul class="nav navbar-nav">
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" style="font-size:18px;"><span class="text-success">初選選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px;" href="first_round.html">初選登記選課</a></li>
+                            </ul>
+                        </li>
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" style="font-size:18px;"><span class="text-success">加退選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px;" href="add_drop.html">加退選課</a></li>
+                            </ul>
+                        </li>
+                        <li class="dropdown">
+                            <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" style="font-size:18px;"><span class="text-success">授權碼選課</span> <span class="caret"></span></a>
+                            <ul class="dropdown-menu">
+                                <li><a style="font-size:16px;" href="auth_code.html">授權碼選課</a></li>
+                            </ul>
+                        </li>
+                        <li><a href="course_list.html" style="font-size:18px;"><span class="text-success">選課清單</span></a></li>
+                    </ul>
+                    <ul class="nav navbar-nav navbar-right">
+                        <!-- TODO: 換成登入學生的姓名 -->
+                        <li><a href="#" style="font-size:18px; pointer-events:none;"><span class="text-success">學生姓名</span></a></li>
+                        <li><a href="login.html" style="font-size:18px;"><span class="text-success">登出</span></a></li>
+                    </ul>
+                </div>
+            </div>
+        </nav>
+    </div>
+
+    <!-- ===== 頁面內容 ===== -->
+    <div class="row">
+        <div class="col-md-offset-1 col-md-10">
+
+            <!-- 操作結果訊息（由 showMessage() 顯示） -->
+            <div id="message" class="alert"></div>
+
+            <!-- 輸入課碼直接加選 -->
+            <form class="form-inline code-form" id="codeForm">
+                <label for="codeInput">課碼：</label>
+                <input type="text" class="form-control" id="codeInput" placeholder="例：CS2002301">
+                <button type="submit" class="btn btn-success">加選</button>
+            </form>
+
+            <!-- 待選清單 -->
+            <span class="ntust-pill">待選清單</span>
+            <div class="scroll-box">
+                <table class="table-ntust" id="wishTable">
+                    <thead>
+                        <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課教師</th><th>上課節次</th><th>選課人數</th><th>加選</th></tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+
+            <!-- 已選上的課 -->
+            <span class="ntust-pill">選課清單</span>
+            <div class="total-credits" id="totalCredits"></div>
+            <table class="table-ntust" id="myTable">
+                <thead>
+                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課節次</th><th>教室</th><th>退選</th></tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+
+            <div class="page-actions">
+                <button type="button" class="btn btn-default btn-sm" id="resetDemo">重設 Demo 資料</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
+    <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
+    <script src="static/js/courses.js"></script>
+    <script>
+        var state = loadState();
+
+        // 重新畫兩個表格
+        function render() {
+            // 待選清單（額滿的課人數顯示紅色）
+            var wishRows = state.wishlist.map(function (code) {
+                var c = findCourse(code);
+                var full = c.enrolled >= c.capacity;
+                return '<tr>' +
+                    '<td>' + c.code + '</td>' +
+                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + c.credits + '</td>' +
+                    '<td>' + c.teacher + '</td>' +
+                    '<td>' + timeText(c) + '</td>' +
+                    '<td class="' + (full ? 'text-danger' : '') + '">' + seatText(c, state) + (full ? '（額滿）' : '') + '</td>' +
+                    '<td><button class="btn btn-warning btn-xs js-add" data-code="' + c.code + '">加選</button></td>' +
+                    '</tr>';
+            });
+            $('#wishTable tbody').html(wishRows.length ? wishRows.join('') : emptyRow(7, '待選清單沒有課程'));
+
+            // 選課清單
+            var myRows = state.enrolled.map(function (code) {
+                var c = findCourse(code);
+                return '<tr>' +
+                    '<td>' + c.code + '</td>' +
+                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + c.credits + '</td>' +
+                    '<td>' + timeText(c) + '</td>' +
+                    '<td>' + c.room + '</td>' +
+                    '<td><button class="btn btn-danger btn-xs js-drop" data-code="' + c.code + '">退選</button></td>' +
+                    '</tr>';
+            });
+            $('#myTable tbody').html(myRows.length ? myRows.join('') : emptyRow(6, '尚未選任何課程'));
+            $('#totalCredits').text('總學分：' + totalCredits(state.enrolled) + ' / ' + MAX_CREDITS);
+        }
+
+        // 加選：檢查額滿、18 學分、衝堂，通過才加入
+        // TODO: 之後改成 POST /api/me/enrollments（檢查也要在後端 / 資料庫再做一次）
+        function addCourse(code) {
+            var course = findCourse(code);
+            if (!course) return showMessage('查無此課碼', false);
+
+            var error = checkEnroll(course, state, false);   // false = 不略過人數上限
+            if (error) return showMessage('加選失敗：' + error, false);
+
+            state.enrolled.push(course.code);
+            state.wishlist = state.wishlist.filter(function (c) { return c !== course.code; });
+            state.choices = state.choices.filter(function (c) { return c !== course.code; });
+            saveState(state);
+            showMessage('加選成功：' + course.title, true);
+            render();
+        }
+
+        // 退選：從選課清單移回待選清單
+        // TODO: 之後改成 DELETE /api/me/enrollments/{id}
+        function dropCourse(code) {
+            var course = findCourse(code);
+            if (!confirm('確定要退選「' + course.title + '」？')) return;
+
+            state.enrolled = state.enrolled.filter(function (c) { return c !== code; });
+            if (state.wishlist.indexOf(code) < 0) state.wishlist.push(code);
+            saveState(state);
+            showMessage('已退選：' + course.title + '（已放回待選清單）', true);
+            render();
+        }
+
+        $(function () {
+            render();
+
+            $('#codeForm').on('submit', function (e) {
+                e.preventDefault();
+                addCourse($('#codeInput').val());
+                $('#codeInput').val('');
+            });
+
+            $(document).on('click', '.js-add', function () { addCourse($(this).data('code')); });
+            $(document).on('click', '.js-drop', function () { dropCourse($(this).data('code')); });
+        });
+    </script>
+</body>
+</html>

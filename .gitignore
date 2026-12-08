@@ -1,0 +1,37 @@
+# ---------- 機密設定（資料庫密碼、Gmail 金鑰等）----------
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+client_secret*.json
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 虛擬環境
+venv/
+.venv/
+env/
+
+# ---------- 資料庫 ----------
+# 本機 PostgreSQL 資料目錄、匯出檔（schema.sql 要上傳，不受影響）
+pgdata/
+*.dump
+*.backup
+
+# ---------- 編輯器 / 系統 ----------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Excel 開著時產生的暫存檔
+~$*.xlsx
+
+# ---------- 其他 ----------
+*.log

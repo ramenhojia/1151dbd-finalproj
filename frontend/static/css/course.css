@@ -1,0 +1,53 @@
+/* 選課頁面共用樣式（搭配 Bootstrap 3 的 ntust.css 使用）
+   仿台科選課系統：表格上方的橘色 / 綠色圓角標籤、細黑框置中的表格。 */
+
+/* 表格上方的圓角標籤，例如「待選清單」 */
+.ntust-pill {
+    display: inline-block;
+    min-width: 150px;
+    padding: 1px 30px;
+    border-radius: 15px;
+    color: #fff;
+    background: #f0ad4e;   /* 橘色 */
+    text-align: center;
+    margin: 12px 0 2px;
+}
+.ntust-pill.green { background: #5cb85c; }   /* 初選頁用綠色 */
+
+/* 細黑框、文字置中的表格 */
+.table-ntust {
+    width: 100%;
+    margin-bottom: 8px;
+    font-size: 13px;
+    border-collapse: collapse;
+    background: #fff;
+}
+.table-ntust th,
+.table-ntust td {
+    border: 1px solid #333;
+    padding: 3px 6px;
+    text-align: center;
+    vertical-align: middle;
+}
+.table-ntust th { font-weight: normal; background: #fafafa; }
+.table-ntust .text-left { text-align: left; }
+.table-ntust .empty-row td { color: #999; padding: 10px; }
+.table-ntust .clickable { cursor: pointer; }
+.table-ntust .clickable:hover { background: #fcf8e3; }
+
+/* 表格太長時捲動 */
+.scroll-box { max-height: 260px; overflow-y: auto; }
+
+/* 「課碼：[    ] [加選]」那一列 */
+.code-form { margin: 10px 0 4px; }
+.code-form label { font-weight: normal; margin-right: 4px; }
+.code-form .form-control { display: inline-block; width: 180px; margin-right: 8px; }
+
+/* 總學分（紅字） */
+.total-credits { color: #d9534f; margin: 6px 0 2px; }
+
+/* 頁面最上方的訊息列 */
+#message { margin: 10px 0 0; display: none; }
+
+/* 頁面底部的按鈕列 */
+.page-actions { margin: 10px 0 30px; }
