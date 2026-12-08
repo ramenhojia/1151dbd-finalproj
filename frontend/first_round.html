@@ -46,7 +46,7 @@
                         <li><a href="course_list.html" style="font-size:18px;"><span class="text-success">選課清單</span></a></li>
                     </ul>
                     <ul class="nav navbar-nav navbar-right">
-                        <!-- TODO: 換成登入學生的姓名 -->
+                        <!-- 姓名由 static/js/nav.js 從 /me 填入 -->
                         <li><a href="#" style="font-size:18px; pointer-events:none;"><span class="text-success">學生姓名</span></a></li>
                         <li><a href="login.html" style="font-size:18px;"><span class="text-success">登出</span></a></li>
                     </ul>
@@ -62,11 +62,13 @@
             <!-- 操作結果訊息（由 showMessage() 顯示） -->
             <div id="message" class="alert"></div>
 
-            <!-- 輸入課碼加入登記 -->
+            <!-- 輸入課碼：加入待選清單，或直接加入登記
+                 （不提供列出全部課程的查詢，課碼請先到課程查詢系統查好） -->
             <form class="form-inline code-form" id="codeForm">
                 <label for="codeInput">課碼：</label>
-                <input type="text" class="form-control" id="codeInput" placeholder="例：CS2002301">
-                <button type="submit" class="btn btn-success">加入登記</button>
+                <input type="text" class="form-control" id="codeInput" placeholder="例：CS1012701">
+                <button type="submit" class="btn btn-default" data-target="wishlist">加入待選</button>
+                <button type="submit" class="btn btn-success js-first-only" data-target="choices">加入登記</button>
             </form>
 
             <!-- 待選清單：還沒登記的課 -->
@@ -74,121 +76,141 @@
             <div class="scroll-box">
                 <table class="table-ntust" id="wishTable">
                     <thead>
-                        <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課教師</th><th>上課節次</th><th>加入登記</th></tr>
+                        <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課教師</th><th>上課節次</th><th>選課限制</th><th>加入登記</th><th>移除</th></tr>
                     </thead>
                     <tbody></tbody>
                 </table>
             </div>
 
-            <!-- 登記志願清單：順序就是志願序 -->
+            <!-- 登記志願清單：順序就是志願序，切到加退選時依這個順序抽籤 -->
             <span class="ntust-pill green">登記志願清單</span>
             <div class="total-credits" id="totalCredits"></div>
             <table class="table-ntust" id="choiceTable">
                 <thead>
-                    <tr><th>志願序</th><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課節次</th><th>調整順序</th><th>取消加入</th></tr>
+                    <tr><th>志願序</th><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課節次</th><th id="choiceLastHeader">調整順序</th><th>取消加入</th></tr>
                 </thead>
                 <tbody></tbody>
             </table>
-            <p class="small text-muted">初選登記不檢查衝堂和學分，抽籤後才會檢查。</p>
-
-            <div class="page-actions">
-                <button type="button" class="btn btn-default btn-sm" id="resetDemo">重設 Demo 資料</button>
-            </div>
+            <p class="small text-muted" id="choiceHint">
+                登記時會檢查選課範圍和可選班級；衝堂和學分在抽籤時才檢查。
+                由右上角「目前階段」切換到加退選時，會依志願序抽籤（中籤率 90%）。
+            </p>
         </div>
     </div>
 
     <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
     <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
-    <script src="static/js/courses.js"></script>
+    <script src="static/js/nav.js"></script>   <!-- 導覽列：姓名、階段切換 -->
+    <script src="static/js/api.js"></script>   <!-- 呼叫後端 API、顯示用的小函式 -->
     <script>
-        var state = loadState();
+        var phase = 'first';      // 目前階段（不是初選時只能看，不能改）
+        var RESULT_TEXT = {
+            pending: '待分發',
+            success: '<span class="text-success">中選</span>',
+            failed: '<span class="text-danger">未中選</span>'
+        };
 
-        // 重新畫兩個表格
-        function render() {
-            // 待選清單
-            var wishRows = state.wishlist.map(function (code) {
-                var c = findCourse(code);
+        // ---------- 畫表格 ----------
+
+        // 待選清單
+        function renderWishlist(courses) {
+            var rows = courses.map(function (c) {
                 return '<tr>' +
-                    '<td>' + c.code + '</td>' +
-                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + escapeHtml(c.section_code) + '</td>' +
+                    '<td class="text-left">' + escapeHtml(c.title) + '</td>' +
                     '<td>' + c.credits + '</td>' +
-                    '<td>' + c.teacher + '</td>' +
-                    '<td>' + timeText(c) + '</td>' +
-                    '<td><button class="btn btn-warning btn-xs js-add" data-code="' + c.code + '">加入登記</button></td>' +
+                    '<td>' + escapeHtml(c.instructors || '') + '</td>' +
+                    '<td>' + escapeHtml(c.times || '') + '</td>' +
+                    '<td>' + limitText(c) + '</td>' +
+                    // 不能選的課（例如之前加入、之後才必修預選）：顯示原因，不能登記
+                    '<td>' + (c.blocked
+                        ? '<span class="text-danger small">' + (BLOCKED_TEXT[c.blocked] || c.blocked) + '</span>'
+                        : '<button class="btn btn-warning btn-xs js-first-only js-choose" data-id="' + c.section_id + '">加入登記</button>') + '</td>' +
+                    '<td><button class="btn btn-default btn-xs js-unwish" data-id="' + c.section_id + '">移除</button></td>' +
                     '</tr>';
             });
-            $('#wishTable tbody').html(wishRows.length ? wishRows.join('') : emptyRow(6, '待選清單沒有課程'));
+            $('#wishTable tbody').html(rows.length ? rows.join('') : emptyRow(8, '待選清單沒有課程，可以在上面輸入課碼加入'));
+        }
 
-            // 登記志願清單
-            var choiceRows = state.choices.map(function (code, index) {
-                var c = findCourse(code);
+        // 登記志願清單；初選時可以調整順序、取消，加退選時改顯示抽籤結果
+        function renderChoices(choices) {
+            var editable = phase === 'first';
+            $('#choiceLastHeader').text(editable ? '調整順序' : '抽籤結果');
+            var rows = choices.map(function (c, index) {
+                var last = editable
+                    ? '<button class="btn btn-default btn-xs js-move" data-id="' + c.section_id + '" data-dir="up"' + (index === 0 ? ' disabled' : '') + '>▲</button> ' +
+                      '<button class="btn btn-default btn-xs js-move" data-id="' + c.section_id + '" data-dir="down"' + (index === choices.length - 1 ? ' disabled' : '') + '>▼</button>'
+                    : RESULT_TEXT[c.result];
                 return '<tr>' +
-                    '<td>' + (index + 1) + '</td>' +
-                    '<td>' + c.code + '</td>' +
-                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + c.priority + '</td>' +
+                    '<td>' + escapeHtml(c.section_code) + '</td>' +
+                    '<td class="text-left">' + escapeHtml(c.title) + '</td>' +
                     '<td>' + c.credits + '</td>' +
-                    '<td>' + timeText(c) + '</td>' +
-                    '<td>' +
-                        '<button class="btn btn-default btn-xs js-up" data-index="' + index + '">▲</button> ' +
-                        '<button class="btn btn-default btn-xs js-down" data-index="' + index + '">▼</button>' +
-                    '</td>' +
-                    '<td><button class="btn btn-danger btn-xs js-remove" data-code="' + c.code + '">取消</button></td>' +
+                    '<td>' + escapeHtml(c.times || '') + '</td>' +
+                    '<td>' + last + '</td>' +
+                    '<td><button class="btn btn-danger btn-xs js-first-only js-unchoose" data-id="' + c.section_id + '">取消</button></td>' +
                     '</tr>';
             });
-            $('#choiceTable tbody').html(choiceRows.length ? choiceRows.join('') : emptyRow(7, '尚未登記任何志願'));
-            $('#totalCredits').text('登記總學分：' + totalCredits(state.choices));
+            $('#choiceTable tbody').html(rows.length ? rows.join('') : emptyRow(7, '尚未登記任何志願'));
+            var total = choices.reduce(function (sum, c) { return sum + c.credits; }, 0);
+            $('#totalCredits').text('登記總學分：' + total);
         }
 
-        // 加入登記：從待選清單移到志願清單的最後面
-        // TODO: 之後改成 POST /api/me/choices
-        function addChoice(code) {
-            var course = findCourse(code);
-            if (!course) return showMessage('查無此課碼', false);
-            if (state.choices.indexOf(course.code) >= 0) return showMessage('這門課已經在志願清單裡', false);
-            if (state.enrolled.indexOf(course.code) >= 0) return showMessage('這門課已經選上了', false);
+        // ---------- 從後端讀資料 ----------
 
-            state.choices.push(course.code);
-            state.wishlist = state.wishlist.filter(function (c) { return c !== course.code; });
-            saveState(state);
-            showMessage('已加入登記：' + course.title + '（第 ' + state.choices.length + ' 志願）', true);
-            render();
+        // 待選清單和志願一起重新讀（登記、取消會同時影響兩邊）
+        function loadLists() {
+            api('GET', '/wishlist').then(function (r) { if (r.ok) renderWishlist(r.data); updateButtons(); });
+            api('GET', '/choices').then(function (r) { if (r.ok) renderChoices(r.data); updateButtons(); });
         }
 
-        // 取消加入：從志願清單移回待選清單
-        function removeChoice(code) {
-            state.choices = state.choices.filter(function (c) { return c !== code; });
-            if (state.wishlist.indexOf(code) < 0) state.wishlist.push(code);
-            saveState(state);
-            showMessage('已取消：' + findCourse(code).title, true);
-            render();
+        // 不是初選階段：登記相關的按鈕都停用
+        function updateButtons() {
+            $('.js-first-only').prop('disabled', phase !== 'first');
         }
 
-        // 把第 from 個志願和第 to 個交換
-        function swapChoice(from, to) {
-            if (to < 0 || to >= state.choices.length) return;   // 已經在最上面或最下面
-            var temp = state.choices[from];
-            state.choices[from] = state.choices[to];
-            state.choices[to] = temp;
-            saveState(state);
-            render();
+        // 修改後：顯示結果、重新讀清單
+        function afterChange(successText) {
+            return function (result) {
+                showResult(result, successText);
+                if (result.ok) loadLists();
+            };
         }
 
+        // ---------- 按鈕 ----------
         $(function () {
-            render();
-
-            // 輸入課碼送出
+            api('GET', '/phase').then(function (r) {
+                if (r.ok) phase = r.data;
+                loadLists();
+            });
+            // 輸入課碼：按「加入待選」→ POST /wishlist，按「加入登記」→ POST /choices
             $('#codeForm').on('submit', function (e) {
-                e.preventDefault();               // 不要真的送出表單
-                addChoice($('#codeInput').val());
+                e.preventDefault();
+                var code = $('#codeInput').val().trim();
+                if (!code) return;
+                var target = $(e.originalEvent && e.originalEvent.submitter || '#codeForm [data-target=wishlist]').data('target');
+                var done = target === 'choices' ? '已加入登記：' : '已加入待選清單：';
+                api('POST', '/' + target, { code: code }).then(afterChange(done + code.toUpperCase()));
                 $('#codeInput').val('');
             });
 
-            // 表格裡的按鈕（表格會重畫，所以用 $(document).on 綁定）
-            $(document).on('click', '.js-add', function () { addChoice($(this).data('code')); });
-            $(document).on('click', '.js-remove', function () { removeChoice($(this).data('code')); });
-            $(document).on('click', '.js-up', function () { var i = $(this).data('index'); swapChoice(i, i - 1); });
-            $(document).on('click', '.js-down', function () { var i = $(this).data('index'); swapChoice(i, i + 1); });
+            // 表格會重畫，所以用 $(document).on 綁定
+            $(document).on('click', '.js-unwish', function () {
+                api('DELETE', '/wishlist/' + $(this).data('id')).then(afterChange('已從待選清單移除'));
+            });
+            $(document).on('click', '.js-choose', function () {
+                api('POST', '/choices', { section_id: $(this).data('id') }).then(afterChange('已加入登記'));
+            });
+            $(document).on('click', '.js-unchoose', function () {
+                api('DELETE', '/choices/' + $(this).data('id')).then(afterChange('已取消登記，課程放回待選清單'));
+            });
+            $(document).on('click', '.js-move', function () {
+                api('POST', '/choices/' + $(this).data('id') + '/move', { direction: $(this).data('dir') }).then(function (r) {
+                    if (r.ok) loadLists(); else showResult(r);
+                });
+            });
         });
     </script>
 </body>
+
 </html>

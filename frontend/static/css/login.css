@@ -54,3 +54,26 @@
 @media (max-width: 480px) {
     .login-title { font-size: 1.5rem; }
 }
+
+/* ---------- 登入失敗訊息 ---------- */
+.login-error {
+    margin-bottom: 1rem;
+    padding: 0.5rem 0.75rem;
+    color: #a94442;
+    background-color: #f2dede;
+    border: 1px solid #ebccd1;
+    border-radius: 4px;
+    font-size: 0.9rem;
+}
+
+/* ---------- 測試帳號選單（demo 用） ---------- */
+.demo-accounts {
+    margin-top: 1.5rem;
+    padding-top: 1rem;
+    border-top: 1px dashed #c2c272;     /* 跟登入按鈕同色 */
+}
+.demo-accounts p {
+    margin-bottom: 0.4rem;
+    color: #858a75;
+    font-size: 0.85rem;
+}

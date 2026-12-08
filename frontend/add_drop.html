@@ -46,7 +46,7 @@
                         <li><a href="course_list.html" style="font-size:18px;"><span class="text-success">選課清單</span></a></li>
                     </ul>
                     <ul class="nav navbar-nav navbar-right">
-                        <!-- TODO: 換成登入學生的姓名 -->
+                        <!-- 姓名由 static/js/nav.js 從 /me 填入 -->
                         <li><a href="#" style="font-size:18px; pointer-events:none;"><span class="text-success">學生姓名</span></a></li>
                         <li><a href="login.html" style="font-size:18px;"><span class="text-success">登出</span></a></li>
                     </ul>
@@ -62,121 +62,124 @@
             <!-- 操作結果訊息（由 showMessage() 顯示） -->
             <div id="message" class="alert"></div>
 
-            <!-- 輸入課碼直接加選 -->
+            <!-- 輸入課碼直接加選（後端檢查選課限制、可選班級、衝堂、學分、人數） -->
             <form class="form-inline code-form" id="codeForm">
                 <label for="codeInput">課碼：</label>
-                <input type="text" class="form-control" id="codeInput" placeholder="例：CS2002301">
-                <button type="submit" class="btn btn-success">加選</button>
+                <input type="text" class="form-control js-adddrop-only" id="codeInput" placeholder="例：CS1012701">
+                <button type="submit" class="btn btn-success js-adddrop-only">加選</button>
             </form>
 
-            <!-- 待選清單 -->
+            <!-- 待選清單（含初選未中選、退選的課） -->
             <span class="ntust-pill">待選清單</span>
             <div class="scroll-box">
                 <table class="table-ntust" id="wishTable">
                     <thead>
-                        <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課教師</th><th>上課節次</th><th>選課人數</th><th>加選</th></tr>
+                        <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課教師</th><th>上課節次</th><th>選課人數</th><th>選課限制</th><th>加選</th><th>移除</th></tr>
                     </thead>
                     <tbody></tbody>
                 </table>
             </div>
 
-            <!-- 已選上的課 -->
+            <!-- 已選上的課：必修預選、初選中選、加選 -->
             <span class="ntust-pill">選課清單</span>
             <div class="total-credits" id="totalCredits"></div>
             <table class="table-ntust" id="myTable">
                 <thead>
-                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課節次</th><th>教室</th><th>退選</th></tr>
+                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>必/選</th><th>上課節次</th><th>教室</th><th>退選</th></tr>
                 </thead>
                 <tbody></tbody>
             </table>
-
-            <div class="page-actions">
-                <button type="button" class="btn btn-default btn-sm" id="resetDemo">重設 Demo 資料</button>
-            </div>
+            <p class="small text-muted">額滿、不開放電腦選課、限本系生或不符合可選班級的課，請到「授權碼選課」使用老師給的授權碼加選。</p>
         </div>
     </div>
 
     <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
     <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
-    <script src="static/js/courses.js"></script>
+    <script src="static/js/nav.js"></script>   <!-- 導覽列：姓名、階段切換 -->
+    <script src="static/js/api.js"></script>   <!-- 呼叫後端 API、顯示用的小函式 -->
     <script>
-        var state = loadState();
+        var phase = 'add-drop';     // 不是加退選階段時只能看，不能加退選
 
-        // 重新畫兩個表格
-        function render() {
-            // 待選清單（額滿的課人數顯示紅色）
-            var wishRows = state.wishlist.map(function (code) {
-                var c = findCourse(code);
-                var full = c.enrolled >= c.capacity;
+        // 待選清單
+        function renderWishlist(courses) {
+            var rows = courses.map(function (c) {
+                // 不能選的課顯示原因；可以選的才有加選按鈕
+                var action = c.blocked
+                    ? '<span class="text-danger small">' + (BLOCKED_TEXT[c.blocked] || c.blocked) + '</span>'
+                    : '<button class="btn btn-warning btn-xs js-adddrop-only js-add" data-id="' + c.section_id + '">加選</button>';
                 return '<tr>' +
-                    '<td>' + c.code + '</td>' +
-                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + escapeHtml(c.section_code) + '</td>' +
+                    '<td class="text-left">' + escapeHtml(c.title) + '</td>' +
                     '<td>' + c.credits + '</td>' +
-                    '<td>' + c.teacher + '</td>' +
-                    '<td>' + timeText(c) + '</td>' +
-                    '<td class="' + (full ? 'text-danger' : '') + '">' + seatText(c, state) + (full ? '（額滿）' : '') + '</td>' +
-                    '<td><button class="btn btn-warning btn-xs js-add" data-code="' + c.code + '">加選</button></td>' +
+                    '<td>' + escapeHtml(c.instructors || '') + '</td>' +
+                    '<td>' + escapeHtml(c.times || '') + '</td>' +
+                    '<td>' + seatText(c) + '</td>' +
+                    '<td>' + limitText(c) + '</td>' +
+                    '<td>' + action + '</td>' +
+                    '<td><button class="btn btn-default btn-xs js-unwish" data-id="' + c.section_id + '">移除</button></td>' +
                     '</tr>';
             });
-            $('#wishTable tbody').html(wishRows.length ? wishRows.join('') : emptyRow(7, '待選清單沒有課程'));
+            $('#wishTable tbody').html(rows.length ? rows.join('') : emptyRow(9, '待選清單沒有課程'));
+        }
 
-            // 選課清單
-            var myRows = state.enrolled.map(function (code) {
-                var c = findCourse(code);
+        // 選課清單
+        function renderMyCourses(data) {
+            var rows = data.courses.map(function (c) {
                 return '<tr>' +
-                    '<td>' + c.code + '</td>' +
-                    '<td class="text-left">' + c.title + '</td>' +
+                    '<td>' + escapeHtml(c.section_code) + '</td>' +
+                    '<td class="text-left">' + escapeHtml(c.title) + '</td>' +
                     '<td>' + c.credits + '</td>' +
-                    '<td>' + timeText(c) + '</td>' +
-                    '<td>' + c.room + '</td>' +
-                    '<td><button class="btn btn-danger btn-xs js-drop" data-code="' + c.code + '">退選</button></td>' +
+                    '<td>' + (c.is_required ? '必' : '選') + '</td>' +
+                    '<td>' + escapeHtml(c.times || '') + '</td>' +
+                    '<td>' + escapeHtml(c.rooms || '') + '</td>' +
+                    '<td><button class="btn btn-danger btn-xs js-adddrop-only js-drop" data-id="' + c.section_id + '" data-title="' + escapeHtml(c.title) + '">退選</button></td>' +
                     '</tr>';
             });
-            $('#myTable tbody').html(myRows.length ? myRows.join('') : emptyRow(6, '尚未選任何課程'));
-            $('#totalCredits').text('總學分：' + totalCredits(state.enrolled) + ' / ' + MAX_CREDITS);
+            $('#myTable tbody').html(rows.length ? rows.join('') : emptyRow(7, '尚未選任何課程'));
+            $('#totalCredits').text('總學分：' + data.total_credits + ' / 18');
         }
 
-        // 加選：檢查額滿、18 學分、衝堂，通過才加入
-        // TODO: 之後改成 POST /api/me/enrollments（檢查也要在後端 / 資料庫再做一次）
-        function addCourse(code) {
-            var course = findCourse(code);
-            if (!course) return showMessage('查無此課碼', false);
-
-            var error = checkEnroll(course, state, false);   // false = 不略過人數上限
-            if (error) return showMessage('加選失敗：' + error, false);
-
-            state.enrolled.push(course.code);
-            state.wishlist = state.wishlist.filter(function (c) { return c !== course.code; });
-            state.choices = state.choices.filter(function (c) { return c !== course.code; });
-            saveState(state);
-            showMessage('加選成功：' + course.title, true);
-            render();
+        function loadAll() {
+            api('GET', '/wishlist').then(function (r) { if (r.ok) renderWishlist(r.data); updateButtons(); });
+            api('GET', '/course-table').then(function (r) { if (r.ok) renderMyCourses(r.data); updateButtons(); });
         }
 
-        // 退選：從選課清單移回待選清單
-        // TODO: 之後改成 DELETE /api/me/enrollments/{id}
-        function dropCourse(code) {
-            var course = findCourse(code);
-            if (!confirm('確定要退選「' + course.title + '」？')) return;
+        function updateButtons() {
+            $('.js-adddrop-only').prop('disabled', phase !== 'add-drop');
+        }
 
-            state.enrolled = state.enrolled.filter(function (c) { return c !== code; });
-            if (state.wishlist.indexOf(code) < 0) state.wishlist.push(code);
-            saveState(state);
-            showMessage('已退選：' + course.title + '（已放回待選清單）', true);
-            render();
+        function afterChange(successText) {
+            return function (result) {
+                showResult(result, successText);
+                if (result.ok) loadAll();
+            };
         }
 
         $(function () {
-            render();
+            api('GET', '/phase').then(function (r) {
+                if (r.ok) phase = r.data;
+                loadAll();
+            });
 
+            // 輸入課碼加選
             $('#codeForm').on('submit', function (e) {
                 e.preventDefault();
-                addCourse($('#codeInput').val());
+                var code = $('#codeInput').val().trim();
+                if (!code) return;
+                api('POST', '/enrollments', { code: code }).then(afterChange('加選成功：' + code.toUpperCase()));
                 $('#codeInput').val('');
             });
 
-            $(document).on('click', '.js-add', function () { addCourse($(this).data('code')); });
-            $(document).on('click', '.js-drop', function () { dropCourse($(this).data('code')); });
+            $(document).on('click', '.js-add', function () {
+                api('POST', '/enrollments', { section_id: $(this).data('id') }).then(afterChange('加選成功'));
+            });
+            $(document).on('click', '.js-drop', function () {
+                if (!confirm('確定要退選「' + $(this).data('title') + '」嗎？')) return;
+                api('DELETE', '/enrollments/' + $(this).data('id')).then(afterChange('已退選，課程放回待選清單'));
+            });
+            $(document).on('click', '.js-unwish', function () {
+                api('DELETE', '/wishlist/' + $(this).data('id')).then(afterChange('已從待選清單移除'));
+            });
         });
     </script>
 </body>

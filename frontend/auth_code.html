@@ -46,7 +46,7 @@
                         <li><a href="course_list.html" style="font-size:18px;"><span class="text-success">選課清單</span></a></li>
                     </ul>
                     <ul class="nav navbar-nav navbar-right">
-                        <!-- TODO: 換成登入學生的姓名 -->
+                        <!-- 姓名由 static/js/nav.js 從 /me 填入 -->
                         <li><a href="#" style="font-size:18px; pointer-events:none;"><span class="text-success">學生姓名</span></a></li>
                         <li><a href="login.html" style="font-size:18px;"><span class="text-success">登出</span></a></li>
                     </ul>
@@ -65,125 +65,100 @@
             <!-- 輸入課碼和授權碼 -->
             <form class="form-inline code-form" id="authForm">
                 <label for="codeInput">課碼：</label>
-                <input type="text" class="form-control" id="codeInput" placeholder="例：CS4993701">
+                <input type="text" class="form-control js-adddrop-only" id="codeInput" placeholder="例：CS4993701">
                 <label for="authInput">授權碼：</label>
-                <input type="text" class="form-control" id="authInput" placeholder="8 碼授權碼">
-                <button type="submit" class="btn btn-success">加選</button>
+                <input type="text" class="form-control js-adddrop-only" id="authInput" placeholder="8 碼授權碼">
+                <button type="submit" class="btn btn-success js-adddrop-only">加選</button>
             </form>
-            <p class="small text-muted">授權碼可以略過人數上限，但衝堂和 18 學分上限不能略過。每組授權碼只能用一次。</p>
+            <p class="small text-muted">
+                授權碼可以略過選課範圍（不開放電腦選課、限本系生）、可選班級和人數上限，
+                但衝堂和 18 學分上限不能略過。每組授權碼只能用一次。
+            </p>
 
-            <!-- Demo 用：列出可用的授權碼，點一下就帶入上面的輸入框 -->
-            <!-- 正式系統中授權碼是老師發給學生的，學生頁面不會列出來 -->
+            <!-- Demo 用：和 database/seed.py 的 DEMO_AUTH_CODES 同一份，點一下帶入上面的輸入框
+                 正式系統中授權碼是老師發給學生的，學生頁面不會列出來 -->
             <span class="ntust-pill">Demo 授權碼（點選帶入）</span>
             <table class="table-ntust" id="codeTable">
                 <thead>
-                    <tr><th>課碼</th><th>課程名稱</th><th>已選人數 / 限制人數</th><th>未使用授權碼</th></tr>
+                    <tr><th>課碼</th><th>課程名稱</th><th>選課限制</th><th>授權碼</th></tr>
                 </thead>
-                <tbody></tbody>
+                <tbody>
+                    <tr><td>CS4993701</td><td class="text-left">資工實務校外實習（五）</td><td>不開放電腦選課、四資工系四</td>
+                        <td><a href="#" class="js-fill" data-course="CS4993701">K7Q2M9XA</a>、<a href="#" class="js-fill" data-course="CS4993701">P3WZ8L6D</a></td></tr>
+                    <tr><td>ET3502701</td><td class="text-left">計算機組織</td><td>限本系生、四電子系二</td>
+                        <td><a href="#" class="js-fill" data-course="ET3502701">B5N1R7TE</a>、<a href="#" class="js-fill" data-course="ET3502701">Q8D3V6KS</a></td></tr>
+                    <tr><td>CS2002301</td><td class="text-left">資料結構</td><td>四資工系二甲</td>
+                        <td><a href="#" class="js-fill" data-course="CS2002301">H8C4Y2VJ</a>、<a href="#" class="js-fill" data-course="CS2002301">M2T7X5RA</a></td></tr>
+                    <tr><td>CS2012701</td><td class="text-left">密碼學導論</td><td>四資工系三、四資工系四</td>
+                        <td><a href="#" class="js-fill" data-course="CS2012701">W6F9P3LC</a>、<a href="#" class="js-fill" data-course="CS2012701">Z4J8N1QE</a></td></tr>
+                </tbody>
             </table>
+            <p class="small text-muted">已經用過的授權碼再用一次會顯示「已經使用過了」；「重置我的選課」會把自己用過的授權碼還回去。</p>
 
-            <!-- 已選上的課 -->
+            <!-- 已選上的課（只顯示，退選請到加退選頁） -->
             <span class="ntust-pill">選課清單</span>
             <div class="total-credits" id="totalCredits"></div>
             <table class="table-ntust" id="myTable">
                 <thead>
-                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>上課節次</th><th>教室</th></tr>
+                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>必/選</th><th>上課節次</th><th>教室</th></tr>
                 </thead>
                 <tbody></tbody>
             </table>
-
-            <div class="page-actions">
-                <button type="button" class="btn btn-default btn-sm" id="resetDemo">重設 Demo 資料</button>
-            </div>
         </div>
     </div>
 
     <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
     <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
-    <script src="static/js/courses.js"></script>
+    <script src="static/js/nav.js"></script>   <!-- 導覽列：姓名、階段切換 -->
+    <script src="static/js/api.js"></script>   <!-- 呼叫後端 API、顯示用的小函式 -->
     <script>
-        var state = loadState();
-
-        // 某門課還沒被用掉的授權碼
-        function unusedCodes(courseCode) {
-            return (AUTH_CODES[courseCode] || []).filter(function (a) {
-                return state.usedAuthCodes.indexOf(a) < 0;
+        // 選課清單
+        function loadMyCourses() {
+            api('GET', '/course-table').then(function (r) {
+                if (!r.ok) return;
+                var rows = r.data.courses.map(function (c) {
+                    return '<tr>' +
+                        '<td>' + escapeHtml(c.section_code) + '</td>' +
+                        '<td class="text-left">' + escapeHtml(c.title) + '</td>' +
+                        '<td>' + c.credits + '</td>' +
+                        '<td>' + (c.is_required ? '必' : '選') + '</td>' +
+                        '<td>' + escapeHtml(c.times || '') + '</td>' +
+                        '<td>' + escapeHtml(c.rooms || '') + '</td>' +
+                        '</tr>';
+                });
+                $('#myTable tbody').html(rows.length ? rows.join('') : emptyRow(6, '尚未選任何課程'));
+                $('#totalCredits').text('總學分：' + r.data.total_credits + ' / 18');
             });
-        }
-
-        // 重新畫兩個表格
-        function render() {
-            // Demo 授權碼
-            var codeRows = Object.keys(AUTH_CODES).map(function (courseCode) {
-                var c = findCourse(courseCode);
-                var codes = unusedCodes(courseCode);
-                return '<tr class="clickable js-fill" data-course="' + c.code + '" data-auth="' + (codes[0] || '') + '">' +
-                    '<td>' + c.code + '</td>' +
-                    '<td class="text-left">' + c.title + '</td>' +
-                    '<td>' + seatText(c, state) + '</td>' +
-                    '<td>' + (codes.length ? codes.join('、') : '<span class="text-muted">已用完</span>') + '</td>' +
-                    '</tr>';
-            });
-            $('#codeTable tbody').html(codeRows.join(''));
-
-            // 選課清單（只顯示，退選請到加退選頁）
-            var myRows = state.enrolled.map(function (code) {
-                var c = findCourse(code);
-                return '<tr>' +
-                    '<td>' + c.code + '</td>' +
-                    '<td class="text-left">' + c.title + '</td>' +
-                    '<td>' + c.credits + '</td>' +
-                    '<td>' + timeText(c) + '</td>' +
-                    '<td>' + c.room + '</td>' +
-                    '</tr>';
-            });
-            $('#myTable tbody').html(myRows.length ? myRows.join('') : emptyRow(5, '尚未選任何課程'));
-            $('#totalCredits').text('總學分：' + totalCredits(state.enrolled) + ' / ' + MAX_CREDITS);
-        }
-
-        // 用授權碼加選
-        // TODO: 之後改成 POST /api/me/enrollments（帶 auth_code），由後端檢查並把授權碼標記為已使用
-        function addWithAuthCode(code, authCode) {
-            var course = findCourse(code);
-            authCode = String(authCode || '').trim().toUpperCase();
-            if (!course) return showMessage('查無此課碼', false);
-            if (!authCode) return showMessage('請輸入授權碼', false);
-
-            // 1. 授權碼要屬於這門課，而且還沒被用過
-            if ((AUTH_CODES[course.code] || []).indexOf(authCode) < 0) {
-                return showMessage('授權碼錯誤，或不是這門課的授權碼', false);
-            }
-            if (state.usedAuthCodes.indexOf(authCode) >= 0) {
-                return showMessage('這組授權碼已經使用過了', false);
-            }
-
-            // 2. 一般檢查，但略過人數上限（true）
-            var error = checkEnroll(course, state, true);
-            if (error) return showMessage('加選失敗：' + error, false);
-
-            // 3. 加選成功，授權碼標記為已使用
-            state.enrolled.push(course.code);
-            state.usedAuthCodes.push(authCode);
-            state.wishlist = state.wishlist.filter(function (c) { return c !== course.code; });
-            state.choices = state.choices.filter(function (c) { return c !== course.code; });
-            saveState(state);
-            showMessage('授權碼加選成功：' + course.title, true);
-            $('#codeInput, #authInput').val('');
-            render();
         }
 
         $(function () {
-            render();
+            // 不是加退選階段：停用輸入框和按鈕
+            api('GET', '/phase').then(function (r) {
+                $('.js-adddrop-only').prop('disabled', !(r.ok && r.data === 'add-drop'));
+            });
+            loadMyCourses();
 
+            // 用授權碼加選：POST /enrollments { code, auth_code }，後端檢查並把授權碼標記為已使用
             $('#authForm').on('submit', function (e) {
                 e.preventDefault();
-                addWithAuthCode($('#codeInput').val(), $('#authInput').val());
+                var code = $('#codeInput').val().trim();
+                var authCode = $('#authInput').val().trim().toUpperCase();
+                if (!code) return showMessage('請輸入課碼', false);
+                if (!authCode) return showMessage('請輸入授權碼', false);
+                api('POST', '/enrollments', { code: code, auth_code: authCode }).then(function (result) {
+                    showResult(result, '授權碼加選成功：' + code.toUpperCase());
+                    if (result.ok) {
+                        $('#codeInput, #authInput').val('');
+                        loadMyCourses();
+                    }
+                });
             });
 
-            // 點 Demo 授權碼那一列：把課碼和第一組未使用的授權碼帶入輸入框
-            $(document).on('click', '.js-fill', function () {
+            // 點 Demo 授權碼：把課碼和授權碼帶入輸入框
+            $(document).on('click', '.js-fill', function (e) {
+                e.preventDefault();
                 $('#codeInput').val($(this).data('course'));
-                $('#authInput').val($(this).data('auth'));
+                $('#authInput').val($(this).text());
             });
         });
     </script>
