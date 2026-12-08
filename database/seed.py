@@ -12,6 +12,7 @@ SCHEMA_FILE = BASE_DIR / 'schema.sql'
 # 讓 python database/seed.py 也能 import database.db_connection
 sys.path.insert(0, str(PROJECT_DIR))
 from database.db_connection import get_connection   # noqa: E402
+from backend.student_service import preenroll_required   # noqa: E402  必修預選
 
 # excel 放在專案根目錄的 data/ 底下，檔名 = 開課系所 ex: data/et.xlsx
 DATA_DIR = PROJECT_DIR / 'data'
@@ -63,6 +64,17 @@ TEST_STUDENTS = [
     ('B11404002', '材料二甲02'),   # 材料實驗(一) 302 班（雙號）
     ('B11304012', '材料三甲12'),
 ]
+ 
+ 
+# demo 用的授權碼：課碼 → 授權碼 ( 每組只能用一次 )
+# 授權碼可以略過選課範圍、可選班級、人數上限，但不能略過衝堂和 18 學分
+# 正式系統是老師發給學生；這裡固定寫死，frontend/auth_code.html 的 demo 表格列的是同一份
+DEMO_AUTH_CODES = {
+    'CS4993701': ['K7Q2M9XA', 'P3WZ8L6D'],   # 資工實務校外實習（五）：不開放電腦選課
+    'ET3502701': ['B5N1R7TE', 'Q8D3V6KS'],   # 計算機組織：限本系生（電子系）
+    'CS2002301': ['H8C4Y2VJ', 'M2T7X5RA'],   # 資料結構 301：限資工二甲
+    'CS2012701': ['W6F9P3LC', 'Z4J8N1QE'],   # 密碼學導論：限資工三、四年級
+}
  
  
 # ----------------
@@ -345,6 +357,7 @@ def import_excel(cur, xlsx_path, dept_by_name, valid_periods, instructor_cache):
  
  
 def create_test_students(cur):
+    required_count = 0
     for number, name in TEST_STUDENTS:
         user_id = create_user(cur, number, 'student')
  
@@ -366,8 +379,41 @@ def create_test_students(cur):
             ''',
             (student_id, TERM),
         )
+
+        # 必修預選 ( 規則寫在 backend/student_service.py 的 preenroll_required )
+        required_count += len(preenroll_required(cur, student_id, TERM))
  
     print(f'建立 {len(TEST_STUDENTS)} 位測試學生 ( 密碼: {DEFAULT_PASSWORD} )')
+    print(f'必修預選 {required_count} 筆')
+ 
+ 
+def create_demo_auth_codes(cur):
+    for section_code, codes in DEMO_AUTH_CODES.items():
+        # 發放教師：這班的授課教師
+        cur.execute(
+            '''
+            select si.instructor_id
+            from sections as sec
+            join section_instructors as si on si.section_id = sec.section_id
+            where sec.section_code = %s
+            order by si.instructor_id
+            limit 1
+            ''',
+            (section_code,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            print(f'略過授權碼：{section_code} 沒有授課教師')
+            continue
+        for code in codes:
+            cur.execute(
+                '''
+                insert into authorization_codes (code, section_id, issued_by)
+                select %s, section_id, %s from sections where section_code = %s
+                ''',
+                (code, row['instructor_id'], section_code),
+            )
+    print(f'建立 demo 授權碼 {sum(len(c) for c in DEMO_AUTH_CODES.values())} 組')
  
  
 def main():
@@ -396,6 +442,7 @@ def main():
             print(f'建立 {len(instructor_cache)} 位教師 ( 帳號 teacher1 起，密碼: {DEFAULT_PASSWORD} )')
  
             create_test_students(cur)
+            create_demo_auth_codes(cur)
  
         conn.commit()
         print('完成')
