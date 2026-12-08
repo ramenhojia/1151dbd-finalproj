@@ -14,7 +14,7 @@
 | 部分 | 使用 |
 |---|---|
 | 資料庫 | PostgreSQL（`database/schema.sql`） |
-| 後端 | Python、psycopg 3、FastAPI（規劃中） |
+| 後端 | Python、psycopg 3、FastAPI |
 | Agent | LangGraph、LangChain、Ollama `llama3.2:3b` |
 | 前端 | HTML、Bootstrap 3（選課頁）／ Bootstrap 5（登入頁）、jQuery |
 
@@ -28,10 +28,14 @@ finalproj/
 │   └── db_connection.py      get_connection()：讀 .env 的 DATABASE_URL
 ├── data/                     課程資料 cs.xlsx / et.xlsx / tx.xlsx
 ├── backend/
-│   ├── service_contracts.py  共用型別：Principal、Result、錯誤碼、CourseService 介面
-│   └── instructor_service.py 老師功能：開課清單、修課名單、打成績
+│   ├── app.py                FastAPI：頁面、登入、REST API（只轉接，規則都在 service）
+│   ├── auth_service.py       登入驗證、登入者資料
+│   ├── student_service.py    學生功能：加退選、初選志願、抽籤、必修預選、待選清單、選課清單
+│   ├── instructor_service.py 老師功能：開課清單、修課名單、打成績
+│   └── service_contracts.py  共用型別：Principal、Result、錯誤碼、CourseService 介面
 ├── agent/                    LangGraph agent（目前為老師端）
-├── frontend/                 網頁（目前為靜態頁，資料存在瀏覽器 localStorage）
+├── frontend/                 網頁（HTML + jQuery，透過 API 讀寫資料庫）
+│   └── static/js/            api.js（呼叫 API 共用）、nav.js（導覽列：姓名、階段切換）
 ├── tests/                    unittest 測試
 └── docs/                     介面文件
 ```
@@ -71,7 +75,11 @@ CREATE DATABASE course_registration OWNER course_app;
 
 ```
 DATABASE_URL=postgresql://course_app:自己設定的密碼@localhost:5432/course_registration
+SESSION_SECRET=一串隨機字（登入 session 的簽章金鑰）
+CURRENT_TERM=1151
 ```
+
+`SESSION_SECRET` 可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 產生；沒設定的話每次重開伺服器都要重新登入。
 
 測試連線，然後建立表格並匯入資料（`seed.py` 會先執行 `schema.sql`，**舊資料會全部刪除**）：
 
@@ -80,7 +88,9 @@ python database/db_connection.py      # 顯示 Database connection test passed. 
 python database/seed.py
 ```
 
-匯入後的測試帳號（密碼都是 `1234`）：
+`seed.py` 也會建立**必修預選**（本系必修中，符合可選班級的只有一班才預選）和 **demo 授權碼**。
+
+匯入後的測試帳號（密碼都是 `1234`，登入頁下方有測試帳號選單可以直接帶入）：
 
 | 帳號 | 說明 |
 |---|---|
@@ -93,19 +103,50 @@ python database/seed.py
 
 ## 執行
 
-### 前端（目前為靜態頁）
+```bash
+conda activate dbd
+uvicorn backend.app:app --reload        # 在專案根目錄執行
+```
 
-直接用瀏覽器開啟 `frontend/index.html`、`frontend/login.html`，或用 VS Code Live Server。
+- 網頁：http://127.0.0.1:8000/ （沒登入會導到登入頁）
+- API 測試頁：http://127.0.0.1:8000/docs （先在同一個瀏覽器登入）
 
-| 頁面 | 檔案 |
-|---|---|
-| 登入 | `frontend/login.html` |
-| 首頁 | `frontend/index.html` |
-| 初選登記選課 | `frontend/first_round.html` |
-| 加退選課 | `frontend/add_drop.html` |
-| 授權碼選課 | `frontend/auth_code.html` |
+| 頁面 | 檔案 | 說明 |
+|---|---|---|
+| 登入 | `login.html` | 下方有測試帳號選單 |
+| 首頁 | `index.html` | |
+| 初選登記選課 | `first_round.html` | 輸入課碼加入待選／登記志願，調整志願序 |
+| 加退選課 | `add_drop.html` | 加選、退選；待選清單會標示不能選的原因 |
+| 授權碼選課 | `auth_code.html` | 課碼＋授權碼加選；下方列出 demo 授權碼 |
+| 選課清單 | `course_list.html` | 已選課程、總學分、功課表、列印 |
 
-目前課程是 `frontend/static/js/courses.js` 裡的範例資料，標 `TODO` 的地方之後改成呼叫後端 API。
+### 切換選課階段（demo）
+
+右上角「目前階段」選單，每位學生各自切換，不影響其他學生：
+
+1. **初選**：登記志願（最多 20 個），只有這個階段可以改志願。
+2. **加退選**：切換時依志願序抽籤，每門 90% 中籤，中籤後還要通過衝堂、18 學分等規則（**不檢查人數上限**，學生之間不互相影響）。未中選的課放回待選清單。只能往前切換。
+3. **重置我的選課**：刪除這學期的選課紀錄、志願結果改回待分發、用過的授權碼還回去，重新預選必修並回到初選（待選清單和志願保留）。
+
+### API
+
+| 方法 | 路徑 | 功能 |
+|---|---|---|
+| POST | `/login`、GET `/logout` | 登入、登出（session cookie） |
+| GET | `/me` | 登入者資料 |
+| GET / PUT | `/phase` | 查詢／切換階段（切到加退選時抽籤） |
+| POST | `/phase/reset` | 重置我的選課 |
+| GET | `/courses?q=` | 用課碼、中英文課名查課（agent 用，**最多 20 班**，關鍵字不能空白） |
+| GET / POST / DELETE | `/wishlist`、`/wishlist/{section_id}` | 待選清單 |
+| GET / POST / DELETE | `/choices`、`/choices/{section_id}` | 初選志願；POST `/choices/{section_id}/move` 調整順序 |
+| GET / POST / DELETE | `/enrollments`、`/enrollments/{section_id}` | 加選（可帶 `auth_code`）、退選 |
+| GET | `/course-table` | 選課清單、總學分、功課表用的節次 |
+| GET | `/my-sections`、`/sections/{id}/students` | 老師：開課清單、修課名單 |
+| PUT | `/sections/{id}/grades/{student_id}` | 老師：打成績 |
+
+POST 的 body 可以給 `section_id` 或 `code`（課碼）擇一。身分一律從 session 取得，不從網址或 body 取得。
+
+依業師建議，**不提供一次列出全部課程的查詢**（太多人同時使用會拖垮伺服器），網頁上只能輸入課碼。
 
 ### 測試
 
@@ -147,13 +188,18 @@ python -m unittest tests.test_instructor_grade_adapter tests.test_instructor_gra
 
 ## 選課規則
 
-| 規則 | 一般加選 | 授權碼加選 |
-|---|---|---|
-| 可選班級＋備註（系所、年級、班別、學號單雙號／除 N 餘 R） | 檢查 | 略過 |
-| 人數上限 | 檢查 | 略過 |
-| 衝堂 | 檢查 | **檢查** |
-| 18 學分上限 | 檢查 | **檢查** |
-| 同一門課只能選一班 | 檢查 | 檢查 |
+| 規則 | 一般加選 | 授權碼加選 | 初選抽籤 |
+|---|---|---|---|
+| 選課階段（加退選才能加退選、初選才能改志願） | 檢查 | 檢查 | — |
+| 不開放電腦選課、需授權碼、限本系生 | 檢查 | 略過 | 檢查 |
+| 可選班級＋備註（系所、年級、班別、學號單雙號／除 N 餘 R） | 檢查 | 略過 | 檢查 |
+| 人數上限 | 檢查 | 略過 | 略過（demo） |
+| 衝堂 | 檢查 | **檢查** | 檢查 |
+| 18 學分上限 | 檢查 | **檢查** | 檢查 |
+| 同一門課只能選一班 | 檢查 | 檢查 | 檢查 |
+
+- 不能選的課（不符合可選班級、已選上等）不能加入待選清單，也不能登記志願。
+- 加選成功會從待選清單移除，退選會放回待選清單。
 
 - 修改選課時，先 `SELECT ... FOR UPDATE` 鎖學生那一列，再讀選課紀錄（詳見 `docs/service_contract.md`）。
 - 退選後再加選同一班：`UPDATE` 原本那筆紀錄，不是 `INSERT`。
@@ -199,20 +245,20 @@ Python 這邊的欄位名稱（`credits`、`section_number` 等）用 SQL 別名
 
 ### 沒有修改
 
-`agent/` 其餘程式、`backend/service_contracts.py`、`database/db_connection.py` 維持 B 交付的版本。
+`agent/` 其餘程式、`database/db_connection.py` 維持 B 交付的版本。
+`backend/service_contracts.py` 之後由 A 加了學生端的錯誤碼（`wrong_phase`、`not_eligible`、`already_in_list` 等），以及 `CourseSection`、`CourseEnrollment` 的欄位（`section_code`、`title_en` 等，都放在最後並有預設值，不影響 B 的程式和測試）。
 修改後 29 個 unit tests 全部通過；SQL 另外在 PostgreSQL 上用測試資料驗證過（合開課程、退選學生、跨學期、無權限等情況）。
 
 ## 進度
 
 - [x] 資料庫結構 `schema.sql`
 - [x] 課程資料（含可選班級、英文課名）
-- [x] 學生前端頁面（靜態版）
 - [x] 老師 service 與 agent（已改成符合 `schema.sql`）
-- [x] `seed.py`：xlsx → 資料庫，建立測試帳號
-- [ ] 授權碼、必修預選的測試資料
-- [ ] 學生 service（加退選、初選、授權碼、抽籤）
-- [ ] FastAPI 後端與 API，前端改接 API
+- [x] `seed.py`：xlsx → 資料庫，建立測試帳號、必修預選、demo 授權碼
+- [x] 學生 service（加退選、初選志願、抽籤、授權碼、待選清單、選課清單）
+- [x] FastAPI 後端與 API，學生網頁改接 API
 - [ ] 學生 agent tools
-- [ ] 每頁右下角的聊天泡泡（`/api/chat`）
+- [ ] 每頁右下角的聊天泡泡（`/chat`）
 - [ ] 老師網頁
-- [ ] Gmail 確認信
+- [ ] Gmail 確認信（commit 之後才寄，outbox）
+- [ ] Google Calendar（有空再做）
