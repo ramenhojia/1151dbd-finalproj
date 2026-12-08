@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="static/lib/fontawesome/css/all.css" />
     <link rel="stylesheet" href="static/css/site.css" />
     <link rel="stylesheet" href="static/css/login.min.css" />
+    <link rel="stylesheet" href="static/css/login.css" />
 </head>
 
 <body class="layout-root d-flex flex-column">
@@ -21,8 +22,7 @@
             <div class="left-panel d-flex flex-column align-items-center">
 
                 <div class="brand logo-top">
-                    
-                    <p class="logo">"臺灣科技大學選課系統登入（模擬）"</p>
+                    <h1 class="login-title">臺灣科技大學選課系統<small>登入（模擬）</small></h1>
                 </div>
 
                 <div class="boxesNoticeFont login-offsetNoticeFont">
@@ -66,25 +66,12 @@
     </main>
 
     <script>
-        // 原本由 Vue 處理：有輸入時隱藏英文提示、點眼睛切換顯示密碼
+        // 有輸入時隱藏英文提示（原本由 Vue 處理）
         document.querySelectorAll('.loginbox input').forEach(function (input) {
             var hint = input.parentElement.querySelector('.input-eng-translation');
             function update() { hint.style.display = input.value ? 'none' : ''; }
             input.addEventListener('input', update);
             update();
-        });
-
-        var password = document.getElementById('Password');
-        var eye = document.getElementById('togglePassword');
-        function togglePassword() {
-            var show = password.type === 'password';
-            password.type = show ? 'text' : 'password';
-            eye.classList.toggle('fa-eye', !show);
-            eye.classList.toggle('fa-eye-slash', show);
-        }
-        eye.addEventListener('click', togglePassword);
-        eye.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePassword(); }
         });
     </script>
 </body>
