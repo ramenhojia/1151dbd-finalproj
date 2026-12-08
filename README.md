@@ -24,7 +24,7 @@
 finalproj/
 ├── database/
 │   ├── schema.sql            資料庫結構（所有表格、欄位名稱以這份為準）
-│   ├── seed.py               從 data/*.xlsx 匯入資料（待完成）
+│   ├── seed.py               重建表格並從 data/*.xlsx 匯入資料、建立測試帳號
 │   └── db_connection.py      get_connection()：讀 .env 的 DATABASE_URL
 ├── data/                     課程資料 cs.xlsx / et.xlsx / tx.xlsx
 ├── backend/
@@ -41,11 +41,9 @@ finalproj/
 ### 1. Python 套件
 
 ```bash
-conda create -n dbd python=3.11      # 或使用既有的環境
+conda create -n dbd python=3.12      # 或使用既有的環境
 conda activate dbd
-pip install "psycopg[binary]" python-dotenv openpyxl fastapi uvicorn \
-    "langchain==1.5.2" "langchain-core==1.9.2" "langgraph==1.2.25" \
-    "langchain-ollama==1.2.0" "ollama==0.6.5" "pydantic==2.14.4" "httpx==0.29.0"
+pip install -r requirements.txt
 ```
 
 ### 2. Ollama（agent 用）
@@ -75,12 +73,23 @@ CREATE DATABASE course_registration OWNER course_app;
 DATABASE_URL=postgresql://course_app:自己設定的密碼@localhost:5432/course_registration
 ```
 
-建立表格（會先刪除舊表格再重建）：
+測試連線，然後建立表格並匯入資料（`seed.py` 會先執行 `schema.sql`，**舊資料會全部刪除**）：
 
 ```bash
-psql "postgresql://course_app:密碼@localhost:5432/course_registration" -f database/schema.sql
 python database/db_connection.py      # 顯示 Database connection test passed. 表示連線成功
+python database/seed.py
 ```
+
+匯入後的測試帳號（密碼都是 `1234`）：
+
+| 帳號 | 說明 |
+|---|---|
+| `B11502003`、`B11502005`、`B11502012` | 電子一甲 03、05、12 號（物理實習限學號除 4 餘 3、微積分限單號） |
+| `B11402101`、`B11402102` | 電子二乙 01、02 號 |
+| `B11302001`、`B11202001` | 電子三甲、電子四甲 |
+| `B11515001`、`B11415001`、`B11415102`、`B11215003` | 資工一甲、資工二甲、資工二乙、資工四甲 |
+| `B11504001`、`B11404001`、`B11404002`、`B11304012` | 材料一甲、材料二甲 01（單號）、02（雙號）、材料三甲 |
+| `teacher1`、`teacher2` … | 老師（依 excel 授課教師出現順序） |
 
 ## 執行
 
@@ -199,7 +208,8 @@ Python 這邊的欄位名稱（`credits`、`section_number` 等）用 SQL 別名
 - [x] 課程資料（含可選班級、英文課名）
 - [x] 學生前端頁面（靜態版）
 - [x] 老師 service 與 agent（已改成符合 `schema.sql`）
-- [ ] `seed.py`：xlsx → 資料庫，建立 demo 帳號
+- [x] `seed.py`：xlsx → 資料庫，建立測試帳號
+- [ ] 授權碼、必修預選的測試資料
 - [ ] 學生 service（加退選、初選、授權碼、抽籤）
 - [ ] FastAPI 後端與 API，前端改接 API
 - [ ] 學生 agent tools

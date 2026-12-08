@@ -1,0 +1,26 @@
+# 安裝：pip install -r requirements.txt
+# Python 3.11 / 3.12
+
+# 資料庫
+psycopg[binary]==3.3.4
+python-dotenv==1.2.4
+
+# 匯入 Excel、密碼雜湊（seed.py）
+openpyxl==3.1.5
+werkzeug>=3.0
+
+# 網頁後端
+fastapi==0.165.1
+uvicorn==0.55.0
+jinja2==3.1.6
+itsdangerous==2.2.0           # session
+python-multipart==0.0.34      # 表單（登入）
+
+# Agent（另需安裝 Ollama 與 llama3.2:3b 模型）
+langchain==1.5.2
+langchain-core==1.9.2
+langgraph==1.2.25
+langchain-ollama==1.2.0
+ollama==0.6.5
+pydantic==2.14.4
+httpx==0.29.0

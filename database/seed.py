@@ -1,0 +1,413 @@
+import re
+import sys
+from pathlib import Path
+
+import openpyxl
+from werkzeug.security import generate_password_hash
+
+BASE_DIR = Path(__file__).resolve().parent          # database/
+PROJECT_DIR = BASE_DIR.parent                       # 專案根目錄
+SCHEMA_FILE = BASE_DIR / 'schema.sql'
+
+# 讓 python database/seed.py 也能 import database.db_connection
+sys.path.insert(0, str(PROJECT_DIR))
+from database.db_connection import get_connection   # noqa: E402
+
+# excel 放在專案根目錄的 data/ 底下，檔名 = 開課系所 ex: data/et.xlsx
+DATA_DIR = PROJECT_DIR / 'data'
+
+# excel 裡沒有學期欄，統一匯入這個學期
+TERM = '1151'
+ 
+# 測試帳號的預設密碼
+DEFAULT_PASSWORD = '1234'
+ 
+DAY_MAP = {'M': 1, 'T': 2, 'W': 3, 'R': 4, 'F': 5, 'S': 6, 'U': 7}
+YEAR_MAP = {'一': 1, '二': 2, '三': 3, '四': 4}
+CLASS_MAP = {'甲': 0, '乙': 1, '丙': 2}
+PARITY_MAP = {'單': [1], '雙': [0]}
+ 
+# excel 標題 → 程式內的名稱
+COLUMNS = {
+    '課程代碼': 'code',
+    '課程名稱': 'title',
+    '英文課名': 'title_en',
+    '授課教師': 'teacher',
+    '學分數': 'credit',
+    '選修必修': 'required',
+    '全半學年': 'full_year',
+    '上課時數': 'hours',
+    '本校加退選人數上限/新生第一學期初選人數上限': 'capacity',
+    '教室': 'room',
+    '節次': 'periods',
+    '備註': 'note',
+    '可選班級': 'eligible',
+}
+ 
+# 測試學生 ( 學號, 姓名 )
+# 學期 1151: 115 入學 = 一年級、114 入學 = 二年級、113 = 三年級、112 = 四年級
+TEST_STUDENTS = [
+    ('B11502003', '電子一甲03'),
+    ('B11502005', '電子一甲05'),
+    ('B11502012', '電子一甲12'),
+    ('B11402101', '電子二乙01'),
+    ('B11402102', '電子二乙02'),
+    ('B11302001', '電子三甲01'),
+    ('B11202001', '電子四甲01'),
+    ('B11515001', '資工一甲01'),
+    ('B11415001', '資工二甲01'),   # 資料結構 301 班（限資工二甲）
+    ('B11415102', '資工二乙02'),   # 資料結構 302 班（限資工二乙）
+    ('B11215003', '資工四甲03'),
+    ('B11504001', '材料一甲01'),
+    ('B11404001', '材料二甲01'),   # 材料實驗(一) 301 班（單號）
+    ('B11404002', '材料二甲02'),   # 材料實驗(一) 302 班（雙號）
+    ('B11304012', '材料三甲12'),
+]
+ 
+ 
+# ----------------
+# 讀 excel
+# ----------------
+ 
+# 去掉 html 標籤與空白，空字串回傳 None
+def clean(value):
+    if value is None:
+        return None
+    text = re.sub(r'<[^>]+>', '', str(value)).strip()
+    return text or None
+ 
+ 
+# 讀一個 excel，回傳開課班級 list
+# 課程代碼空白的列 = 上一班的其他時段 / 教室
+def read_sections(xlsx_path):
+    ws = openpyxl.load_workbook(xlsx_path, read_only=True).active
+    rows = ws.iter_rows(values_only=True)
+    header = [clean(h) for h in next(rows)]
+    index = {COLUMNS[h]: i for i, h in enumerate(header) if h in COLUMNS}
+ 
+    sections = []
+    for row in rows:
+        def get(key):
+            return clean(row[index[key]]) if key in index else None
+ 
+        if get('code'):
+            teacher = get('teacher')
+            sections.append({
+                'code': get('code'),
+                'title': get('title'),
+                'title_en': get('title_en') or get('title'),
+                # 多位老師用逗號分隔；名字中間多餘的空白壓成一個 ( ex: 朱  瑾 → 朱 瑾 )
+                'teachers': [' '.join(t.split()) for t in re.split(r'[、,，]', teacher) if t.strip()] if teacher else [],
+                'credit': int(get('credit') or 0),
+                'required': get('required') == '必',
+                'full_year': get('full_year') == '全',
+                'hours': int(get('hours') or 0),
+                'capacity': int(get('capacity')) if get('capacity') else None,
+                'note': get('note'),
+                'eligible': get('eligible'),
+                'schedules': [],
+            })
+ 
+        if sections and get('periods'):
+            sections[-1]['schedules'].append((get('periods'), get('room')))
+ 
+    return sections
+ 
+ 
+# ----------------
+# 解析節次
+# ----------------
+ 
+# 'T2,R3,R4' → [(2, '2'), (4, '3'), (4, '4')]
+# 'TA' = 週二 A 節
+def parse_periods(text, valid_periods):
+    result = []
+    for token in text.split(','):
+        token = token.strip()
+        day = DAY_MAP.get(token[:1])
+        period = token[1:]
+        if day and period in valid_periods:
+            result.append((day, period))
+        else:
+            print(f'  ! 無法解析節次 {token}，略過')
+    return result
+ 
+ 
+# ----------------
+# 解析分班規則
+# ----------------
+ 
+# 可選班級 ex: 四電子系一單、四不分系一甲、四各系三+
+ELIGIBLE_PATTERN = re.compile(r'^四(.+?)([一二三四])(\+?)([甲乙丙]?)([單雙]?)$')
+ 
+# 備註 ex: 學號單數 / 電子系學號除4餘3
+NOTE_PATTERN = re.compile(r'^(.*?)學號(?:除(\d+)餘(\d+)|([單雙])數)')
+ 
+ 
+# 回傳分班規則 list
+# 不在 departments 裡的系所 ( ex: 電機系 ) 直接略過
+def parse_eligible(eligible, note, dept_by_name):
+    rules = []
+ 
+    for item in re.split(r'[、,，]', eligible or ''):
+        item = item.strip()
+        m = ELIGIBLE_PATTERN.match(item)
+        if not m:
+            if item:
+                print(f'  ! 無法解析可選班級 {item}，略過')
+            continue
+ 
+        dept_name, year, plus, class_char, parity = m.groups()
+ 
+        # 各系 = 不限系
+        if dept_name == '各系':
+            dept_id = None
+        elif dept_name in dept_by_name:
+            dept_id = dept_by_name[dept_name]
+        else:
+            continue
+ 
+        # 「三+」拆成 3、4 年級
+        if plus:
+            years = range(YEAR_MAP[year], 5)
+        else:
+            years = [YEAR_MAP[year]]
+ 
+        for y in years:
+            rules.append({
+                'label': item,
+                'dept_id': dept_id,
+                'year_level': y,
+                'class_no': CLASS_MAP.get(class_char),
+                'divisor': 2 if parity else None,
+                'remainders': PARITY_MAP.get(parity),
+                'dept_name': dept_name,
+            })
+ 
+    # 備註的學號規則，套用到還沒有除數的規則
+    for segment in (note or '').split('／'):
+        m = NOTE_PATTERN.match(segment.strip())
+        if not m:
+            continue
+ 
+        prefix, divisor, remainder, parity = m.groups()
+        if parity:
+            divisor = 2
+            remainders = PARITY_MAP[parity]
+        else:
+            divisor = int(divisor)
+            remainders = [int(remainder)]
+ 
+        for rule in rules:
+            # 備註有寫系名 ( ex: 電子系學號除4餘3 ) 就只套用到該系
+            if rule['divisor'] is None and (not prefix or prefix == rule['dept_name']):
+                rule['divisor'] = divisor
+                rule['remainders'] = remainders
+ 
+    return rules
+ 
+ 
+# 由備註判斷選課範圍
+def parse_scope(note):
+    note = note or ''
+    if '不開放電腦選課' in note:
+        return 'closed'
+    if '限本系生' in note:
+        return 'dept'
+    return 'open'
+ 
+ 
+# 人數上限：優先用 excel「本校加退選人數上限」欄 ( demo 用 5 ~ 8 人 )，
+# 沒有的話才看備註「限70人」→ 70
+def parse_capacity(sec):
+    if sec['capacity']:
+        return sec['capacity']
+    m = re.search(r'限(\d+)人', sec['note'] or '')
+    return int(m.group(1)) if m else None
+ 
+ 
+# ----------------
+# 寫入資料庫
+# ----------------
+ 
+def create_user(cur, username, role):
+    cur.execute(
+        'insert into users (username, password, role) values (%s, %s, %s) returning user_id',
+        (username, generate_password_hash(DEFAULT_PASSWORD), role),
+    )
+    return cur.fetchone()['user_id']
+ 
+ 
+# 同名老師只建立一次，帳號 teacher1、teacher2 ...
+def get_or_create_instructor(cur, name, dept_id, cache):
+    if name in cache:
+        return cache[name]
+ 
+    n = len(cache) + 1
+    user_id = create_user(cur, f'teacher{n}', 'instructor')
+    cur.execute(
+        '''
+        insert into instructors (user_id, name, email, dept_id)
+        values (%s, %s, %s, %s)
+        returning instructor_id
+        ''',
+        (user_id, name, f'teacher{n}@example.com', dept_id),
+    )
+    cache[name] = cur.fetchone()['instructor_id']
+    return cache[name]
+ 
+ 
+# 課程代碼前六碼相同 = 同一門課，只建立一次
+def get_or_create_course(cur, sec, dept_id):
+    course_code = sec['code'][:-3]
+ 
+    cur.execute('select course_id from courses where course_code = %s', (course_code,))
+    row = cur.fetchone()
+    if row:
+        return row['course_id']
+ 
+    cur.execute(
+        '''
+        insert into courses (course_code, title, title_en, credit, dept_id,
+                             is_required, is_full_year, weekly_hours)
+        values (%s, %s, %s, %s, %s, %s, %s, %s)
+        returning course_id
+        ''',
+        (course_code, sec['title'], sec['title_en'], sec['credit'], dept_id,
+         sec['required'], sec['full_year'], sec['hours']),
+    )
+    return cur.fetchone()['course_id']
+ 
+ 
+def import_excel(cur, xlsx_path, dept_by_name, valid_periods, instructor_cache):
+    # 檔名 = 開課系所
+    dept_id = xlsx_path.stem
+    print(f'匯入 {xlsx_path.name} ( 開課系所 {dept_id} )')
+ 
+    for sec in read_sections(xlsx_path):
+        course_id = get_or_create_course(cur, sec, dept_id)
+        rules = parse_eligible(sec['eligible'], sec['note'], dept_by_name)
+        scope = parse_scope(sec['note'])
+ 
+        # 可選班級全是系統中沒有的系 → 沒有學生能選
+        if sec['eligible'] and not rules:
+            print(f'  ! {sec["code"]} 可選班級皆不在系統內，設為 closed')
+            scope = 'closed'
+ 
+        # 開課班級
+        cur.execute(
+            '''
+            insert into sections (section_code, course_id, term, section_no,
+                                  capacity, enroll_scope, note)
+            values (%s, %s, %s, %s, %s, %s, %s)
+            returning section_id
+            ''',
+            (sec['code'], course_id, TERM, sec['code'][-3:],
+             parse_capacity(sec), scope, sec['note']),
+        )
+        section_id = cur.fetchone()['section_id']
+ 
+        # 授課教師
+        for name in sec['teachers']:
+            instructor_id = get_or_create_instructor(cur, name, dept_id, instructor_cache)
+            cur.execute(
+                '''
+                insert into section_instructors (section_id, instructor_id)
+                values (%s, %s)
+                on conflict do nothing
+                ''',
+                (section_id, instructor_id),
+            )
+ 
+        # 上課時段
+        for periods_text, room in sec['schedules']:
+            for day, period in parse_periods(periods_text, valid_periods):
+                cur.execute(
+                    '''
+                    insert into schedules (section_id, day_of_week, period_code, room)
+                    values (%s, %s, %s, %s)
+                    on conflict do nothing
+                    ''',
+                    (section_id, day, period, room),
+                )
+ 
+        # 分班規則
+        for r in rules:
+            cur.execute(
+                '''
+                insert into section_eligible_classes
+                    (section_id, label, dept_id, year_level, class_no, divisor, allowed_remainders)
+                values (%s, %s, %s, %s, %s, %s, %s)
+                ''',
+                (section_id, r['label'], r['dept_id'], r['year_level'], r['class_no'],
+                 r['divisor'], r['remainders']),
+            )
+ 
+ 
+def create_test_students(cur):
+    for number, name in TEST_STUDENTS:
+        user_id = create_user(cur, number, 'student')
+ 
+        cur.execute(
+            '''
+            insert into students (user_id, student_number, name, email)
+            values (%s, %s, %s, %s)
+            returning student_id
+            ''',
+            (user_id, number, name, f'{number.lower()}@example.com'),
+        )
+        student_id = cur.fetchone()['student_id']
+ 
+        # 預設為初選階段
+        cur.execute(
+            '''
+            insert into term_phases (student_id, term, phase)
+            values (%s, %s, 'first')
+            ''',
+            (student_id, TERM),
+        )
+ 
+    print(f'建立 {len(TEST_STUDENTS)} 位測試學生 ( 密碼: {DEFAULT_PASSWORD} )')
+ 
+ 
+def main():
+    conn = get_connection()          # 讀 .env 的 DATABASE_URL，回傳 dict row
+    try:
+        with conn.cursor() as cur:
+            # 重建所有表
+            cur.execute(SCHEMA_FILE.read_text(encoding='utf-8'))
+            conn.commit()
+            print('已執行 schema.sql')
+ 
+            # 系所名稱縮寫 → dept_id ex: 電子系 → et
+            cur.execute('select class_name, dept_id from departments')
+            dept_by_name = {row['class_name']: row['dept_id'] for row in cur.fetchall()}
+ 
+            cur.execute('select period_code from periods')
+            valid_periods = {row['period_code'] for row in cur.fetchall()}
+ 
+            xlsx_files = sorted(DATA_DIR.glob('*.xlsx'))
+            if not xlsx_files:
+                raise SystemExit(f'找不到 excel：{DATA_DIR}/*.xlsx')
+
+            instructor_cache = {}
+            for xlsx_path in xlsx_files:
+                import_excel(cur, xlsx_path, dept_by_name, valid_periods, instructor_cache)
+            print(f'建立 {len(instructor_cache)} 位教師 ( 帳號 teacher1 起，密碼: {DEFAULT_PASSWORD} )')
+ 
+            create_test_students(cur)
+ 
+        conn.commit()
+        print('完成')
+ 
+    except Exception:
+        # 任何錯誤 → 全部還原
+        conn.rollback()
+        raise
+ 
+    finally:
+        conn.close()
+ 
+ 
+if __name__ == '__main__':
+    main()
