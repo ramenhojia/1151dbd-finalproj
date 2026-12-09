@@ -77,7 +77,24 @@
 
             <div class="page-actions">
                 <button type="button" class="btn btn-success" onclick="window.print()">列印</button>
+                <button type="button" id="email-btn" class="btn btn-default">郵寄</button>
             </div>
+            <script>
+                $('#email-btn').on('click', function () {
+                    var btn = $(this);
+                    // 寄信要幾秒，先停用按鈕避免連按
+                    btn.prop('disabled', true).text('寄送中...');
+
+                    fetch('/api/email-courses', { method: 'POST' })
+                        .then(function (res) { return res.json(); })
+                        .then(function (result) {
+                            alert(result.ok ? '已寄到您的信箱' : result.message);
+                        })
+                        .finally(function () {
+                            btn.prop('disabled', false).text('寄到我的信箱');
+                        });
+                });
+            </script>
         </div>
     </div>
 
@@ -85,13 +102,13 @@
         /* 功課表的格子 */
         .timetable td { height: 44px; width: 13%; font-size: 12px; }
         .timetable td.period { width: 9%; background: #fafafa; }
-        .timetable td.period small { display: block; color: #888; }
-        .timetable td.has-course { background: #fcf8e3; }
-        .timetable td.has-course small { display: block; color: #888; }
+        .timetable td.period small { display: block; color: #000; }
+        .timetable td.has-course { background: #fafafa; }
+        .timetable td.has-course small { display: block; color: #000; }
         /* 列印時不印導覽列、按鈕 */
         @media print {
-            nav, .page-actions, #message, .alert { display: none !important; }
-            .row:first-child { height: auto !important; }
+            nav, .page-actions, #message, .alert { display: none !important; } *
+             .row:first-child { height: auto !important; }
         }
     </style>
 
@@ -123,8 +140,7 @@
         // 功課表：把每門課的節次（ex: M6 M7 M8）放進對應的格子
         function renderTimetable(data) {
             var cells = {};            // 'M6' → [課程, ...]
-            var usedDays = { M: 1, T: 1, W: 1, R: 1, F: 1 };   // 一到五一定顯示，六日有課才顯示
-            var usedPeriods = {};
+            var usedDays = { M: 1, T: 1, W: 1, R: 1, F: 1, S:1, U:1 };            var usedPeriods = {};
             data.courses.forEach(function (c) {
                 (c.times || '').split(' ').filter(Boolean).forEach(function (slot) {
                     var day = slot.charAt(0), period = slot.slice(1);
@@ -133,15 +149,13 @@
                     usedPeriods[period] = 1;
                 });
             });
-            var days = DAYS.filter(function (d) { return usedDays[d]; });
-
-            // 第 1 ~ 10 節一定顯示，晚上 A ~ D 有課才顯示
-            var periods = data.periods.filter(function (p) {
-                return /^[0-9]+$/.test(p.period_code) || usedPeriods[p.period_code];
-            });
+            
+            // 顯示MTWRFSU  顯示1-D節
+            var days = DAYS;
+            var periods = data.periods;
 
             var html = '<thead><tr><th>節次</th>' +
-                days.map(function (d) { return '<th>星期' + DAY_NAMES[d] + '</th>'; }).join('') +
+                days.map(function (d) { return '<th>' + d + '</th>'; }).join('') +
                 '</tr></thead><tbody>';
             periods.forEach(function (p) {
                 html += '<tr><td class="period">' + p.period_code +

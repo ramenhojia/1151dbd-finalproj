@@ -1157,7 +1157,7 @@ def remove_from_wishlist(principal, section_id):
 
 # ----------------
 # 初選志願 ( 只有初選階段可以修改 )
-# 志願序 priority 從 1 開始連號；登記時從待選清單移過來，取消時放回待選清單
+# 志願序 priority 從 1 開始連號；初選頁直接輸入課碼登記，取消時放回待選清單 ( 加退選頁看得到 )
 # ----------------
 def list_choices(principal, term):
     error = _check_student(principal)
@@ -1282,7 +1282,7 @@ def remove_choice(principal, section_id):
             'update first_round_choices set priority = priority - 1 where student_id = %s and priority > %s',
             (student_id, deleted['priority']),
         )
-        # 放回待選清單
+        # 放回待選清單：不小心按錯取消，加退選時還可以直接加選
         connection.execute(
             'insert into wishlists (student_id, section_id) values (%s, %s) on conflict do nothing',
             (student_id, section_id),
