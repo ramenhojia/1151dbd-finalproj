@@ -284,6 +284,33 @@ def course_table(principal: Principal = Depends(require_user)):
 
 
 # ----------------
+# API：郵寄選課清單 ( 選課清單頁的「郵寄」按鈕 )
+#
+# ★ 給 B：Gmail 寄信接在這裡 ★
+#   目前是空殼：信件內容已經組好，但還沒有真的寄出去
+#   student_service.build_course_table_email() 回傳 data = {'to', 'subject', 'body'}
+#     - to：登入學生本人的 students.email ( 後端從資料庫查，不要改成前端傳入 )
+#     - subject、body：純文字的主旨和內文
+#   要做的事：在下面 TODO(B) 的地方呼叫寄信 ( gmail_sender.send_email 或 Gmail MCP tool )
+#   寄信失敗時回傳 Result(False, 'internal_error', '...', None)，前端會顯示錯誤訊息
+#   加選確認信 ( commit 後才寄、outbox ) 也可以共用同一個寄信函式
+# ----------------
+@app.post('/course-table/email', tags=['student'])
+def email_course_table(principal: Principal = Depends(require_user)):
+    prepared = student_service.build_course_table_email(principal, TERM)
+    if not prepared.ok:
+        return respond(prepared)
+    email = prepared.data
+
+    # TODO(B): 在這裡寄信，例如
+    #   sent = gmail_sender.send_email(email['to'], email['subject'], email['body'])
+    #   之後可以把 sent['message_id'] 放進下面回傳的 data
+
+    return respond(Result(True, 'ok', f"Course table sent to {email['to']}.",
+                          {'to': email['to'], 'subject': email['subject']}))
+
+
+# ----------------
 # API：老師 ( 直接呼叫 B 的 instructor_service )
 # ----------------
 

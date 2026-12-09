@@ -77,24 +77,10 @@
 
             <div class="page-actions">
                 <button type="button" class="btn btn-success" onclick="window.print()">列印</button>
-                <button type="button" id="email-btn" class="btn btn-default">郵寄</button>
+                <!-- 郵寄：POST /course-table/email，寄到學生本人的 email（寄信由後端處理，見 backend/app.py） -->
+                <button type="button" class="btn btn-success" id="mailBtn">郵寄</button>
             </div>
-            <script>
-                $('#email-btn').on('click', function () {
-                    var btn = $(this);
-                    // 寄信要幾秒，先停用按鈕避免連按
-                    btn.prop('disabled', true).text('寄送中...');
 
-                    fetch('/api/email-courses', { method: 'POST' })
-                        .then(function (res) { return res.json(); })
-                        .then(function (result) {
-                            alert(result.ok ? '已寄到您的信箱' : result.message);
-                        })
-                        .finally(function () {
-                            btn.prop('disabled', false).text('寄到我的信箱');
-                        });
-                });
-            </script>
         </div>
     </div>
 
@@ -174,6 +160,16 @@
         }
 
         $(function () {
+            // 郵寄選課清單
+            $('#mailBtn').on('click', function () {
+                var button = $(this).prop('disabled', true);
+                api('POST', '/course-table/email').then(function (r) {
+                    button.prop('disabled', false);
+                    if (r.ok) showMessage('選課清單已寄到 ' + r.data.to, true);
+                    else showResult(r);
+                });
+            });
+
             api('GET', '/course-table').then(function (r) {
                 if (!r.ok) { showResult(r); return; }
                 renderCourses(r.data);

@@ -1370,3 +1370,59 @@ def list_course_table(principal, term):
         })
 
     return _read(work, 'Unable to load your course table.')
+
+
+# ----------------
+# 郵寄選課清單：組出信件內容 ( 收件人、主旨、內文 )，實際寄信在 app.py 的 POST /course-table/email
+# 收件人一律用資料庫裡登入學生本人的 email，不接受前端或 LLM 指定，避免被拿來寄給任意的人
+# data: {'to': ..., 'subject': ..., 'body': ...}
+# ----------------
+def build_course_table_email(principal, term):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    def work(connection):
+        student = connection.execute(
+            'select student_id, student_number, name, email from students where user_id = %s',
+            (principal.user_id,),
+        ).fetchone()
+        if student is None:
+            raise _Reject('forbidden', 'A student profile is required.')
+
+        rows = connection.execute(
+            '''
+            select e.section_id
+            from enrollments as e
+            join sections as sec on sec.section_id = e.section_id
+            where e.student_id = %s and e.status = 'enrolled' and sec.term = %s
+            order by sec.section_code
+            ''',
+            (student['student_id'], term),
+        ).fetchall()
+        courses = _course_details(connection, [r['section_id'] for r in rows])
+        total = sum(c['credits'] for c in courses)
+
+        # 1151 → 115 學年度第 1 學期
+        term_text = f'{term[:3]} 學年度第 {term[3]} 學期'
+        lines = [
+            f"{student['name']} 同學您好：",
+            '',
+            f'以下是您 {term_text} 的選課清單，共 {len(courses)} 門、{total} 學分：',
+            '',
+        ]
+        for c in courses:
+            lines.append(f"{c['section_code']}  {c['title']}（{c['credits']} 學分）  {c['times'] or ''}  {c['rooms'] or ''}")
+        if not courses:
+            lines.append('（目前沒有選上任何課程）')
+        lines += ['', '國立臺灣科技大學選課系統（模擬）']
+
+        return Result(True, 'ok', 'Email prepared.', {
+            'to': student['email'],
+            'subject': f"[選課系統] {student['student_number']} {term_text}選課清單",
+            'body': '\n'.join(lines),
+        })
+
+    return _read(work, 'Unable to prepare the email.')
