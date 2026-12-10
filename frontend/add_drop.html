@@ -90,6 +90,9 @@
                 <tbody></tbody>
             </table>
             <p class="small text-muted">額滿、不開放電腦選課、限本系生或不符合可選班級的課，請到「授權碼選課」使用老師給的授權碼加選。</p>
+
+            <!-- Demo 課程表：只有 demo 學生看得到（static/js/demo.js） -->
+            <div id="demoCourses"></div>
         </div>
     </div>
 
@@ -97,6 +100,7 @@
     <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
     <script src="static/js/nav.js"></script>   <!-- 導覽列：姓名、階段切換 -->
     <script src="static/js/api.js"></script>   <!-- 呼叫後端 API、顯示用的小函式 -->
+    <script src="static/js/demo.js"></script>  <!-- Demo 課程表 -->
     <script>
         var phase = 'add-drop';     // 不是加退選階段時只能看，不能加退選
 
@@ -156,6 +160,7 @@
         }
 
         $(function () {
+            showDemoCourses('addDrop');
             api('GET', '/phase').then(function (r) {
                 if (r.ok) phase = r.data;
                 loadAll();

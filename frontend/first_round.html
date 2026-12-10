@@ -83,6 +83,9 @@
                 登記時會檢查選課範圍和可選班級；衝堂和學分在抽籤時才檢查。
                 由右上角「目前階段」切換到加退選時，會依志願序抽籤（中籤率 90%）。
             </p>
+
+            <!-- Demo 課程表：只有 demo 學生看得到（static/js/demo.js） -->
+            <div id="demoCourses"></div>
         </div>
     </div>
 
@@ -90,6 +93,7 @@
     <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
     <script src="static/js/nav.js"></script>   <!-- 導覽列：姓名、階段切換 -->
     <script src="static/js/api.js"></script>   <!-- 呼叫後端 API、顯示用的小函式 -->
+    <script src="static/js/demo.js"></script>  <!-- Demo 課程表 -->
     <script>
         var phase = 'first';      // 目前階段（不是初選時只能看，不能改）
         var RESULT_TEXT = {
@@ -146,6 +150,7 @@
 
         // ---------- 按鈕 ----------
         $(function () {
+            showDemoCourses('first');
             api('GET', '/phase').then(function (r) {
                 if (r.ok) phase = r.data;
                 loadLists();

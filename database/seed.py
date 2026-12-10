@@ -66,6 +66,16 @@ TEST_STUDENTS = [
 ]
  
  
+# demo 用的人滿課程：課碼 → ( 填充學生的學號前 7 碼, 班級名稱 )
+# 建立「容量」那麼多位填充學生把這班選滿，學號座號從 91 開始 ( 不在登入頁的測試帳號選單裡 )
+# frontend/static/js/demo.js 的 demo 課程表用到這幾班
+FULL_SECTIONS = {
+    'CS1012701': ('B115150', '資工一甲'),   # Python程式設計：資工二甲01 demo 人滿
+    'CS3044701': ('B112150', '資工四甲'),   # 遊戲企劃與設計原理：資工四甲03 demo 人滿
+    'ET3304701': ('B113020', '電子三甲'),   # 纖維光學導論：電子三甲01 demo 人滿
+}
+
+
 # demo 用的授權碼：課碼 → 授權碼 ( 每組只能用一次 )
 # 授權碼可以略過選課範圍、可選班級、人數上限，但不能略過衝堂和 18 學分
 # 正式系統是老師發給學生；這裡固定寫死，frontend/auth_code.html 的 demo 表格列的是同一份
@@ -416,6 +426,32 @@ def create_demo_auth_codes(cur):
     print(f'建立 demo 授權碼 {sum(len(c) for c in DEMO_AUTH_CODES.values())} 組')
  
  
+def create_full_sections(cur):
+    count = 0
+    for section_code, (prefix, class_name) in FULL_SECTIONS.items():
+        cur.execute('select section_id, capacity from sections where section_code = %s', (section_code,))
+        section = cur.fetchone()
+        for seat in range(91, 91 + section['capacity']):
+            number = f'{prefix}{seat}'
+            user_id = create_user(cur, number, 'student')
+            cur.execute(
+                '''
+                insert into students (user_id, student_number, name, email)
+                values (%s, %s, %s, %s)
+                returning student_id
+                ''',
+                (user_id, number, f'{class_name}{seat}（填充）', f'{number.lower()}@example.com'),
+            )
+            student_id = cur.fetchone()['student_id']
+            # 直接寫入選課紀錄，不經過選課規則
+            cur.execute(
+                "insert into enrollments (student_id, section_id, status) values (%s, %s, 'enrolled')",
+                (student_id, section['section_id']),
+            )
+            count += 1
+    print(f'建立 {count} 位填充學生，選滿 {len(FULL_SECTIONS)} 班 ( demo 人滿 )')
+
+
 def main():
     conn = get_connection()          # 讀 .env 的 DATABASE_URL，回傳 dict row
     try:
@@ -443,6 +479,7 @@ def main():
  
             create_test_students(cur)
             create_demo_auth_codes(cur)
+            create_full_sections(cur)
  
         conn.commit()
         print('完成')
