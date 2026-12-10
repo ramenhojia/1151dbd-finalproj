@@ -260,5 +260,5 @@ Python 這邊的欄位名稱（`credits`、`section_number` 等）用 SQL 別名
 - [ ] 學生 agent tools
 - [ ] 每頁右下角的聊天泡泡（`/chat`）
 - [ ] 老師網頁
-- [ ] Gmail 確認信（commit 之後才寄，outbox）
+- [x] Gmail 確認信（commit 之後才寄，outbox）
 - [ ] Google Calendar（有空再做）
