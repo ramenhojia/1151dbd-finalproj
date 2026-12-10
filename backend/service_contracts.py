@@ -32,6 +32,7 @@ ResultCode = Literal[
     "invalid_code",
     "code_used",
     "already_in_list",      # 已經在待選清單 / 初選志願裡
+    "email_failed",         # 寄信失敗 ( Gmail 沒授權、API 錯誤 )
 ]
 T = TypeVar("T")
 

@@ -1,3 +1,4 @@
+import os
 import re
 import sys
 from pathlib import Path
@@ -66,6 +67,16 @@ TEST_STUDENTS = [
 ]
  
  
+# 測試學生的 email：.env 有 DEMO_EMAIL 就用 Gmail 的 + 別名寄到同一個信箱 ( 例：name+b11415001@gmail.com )
+# 這樣郵寄功能 demo 時收得到信；email 寫在 .env 不會被 commit。沒設定就用 @example.com 假地址
+def student_email(number):
+    demo = os.environ.get('DEMO_EMAIL', '').strip()
+    if demo and '@' in demo:
+        name, domain = demo.split('@', 1)
+        return f'{name}+{number.lower()}@{domain}'
+    return f'{number.lower()}@example.com'
+
+
 # demo 用的人滿課程：課碼 → ( 填充學生的學號前 7 碼, 班級名稱 )
 # 建立「容量」那麼多位填充學生把這班選滿，學號座號從 91 開始 ( 不在登入頁的測試帳號選單裡 )
 # frontend/static/js/demo.js 的 demo 課程表用到這幾班
@@ -377,7 +388,7 @@ def create_test_students(cur):
             values (%s, %s, %s, %s)
             returning student_id
             ''',
-            (user_id, number, name, f'{number.lower()}@example.com'),
+            (user_id, number, name, student_email(number)),
         )
         student_id = cur.fetchone()['student_id']
  

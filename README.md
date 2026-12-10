@@ -141,7 +141,7 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 | GET / POST / DELETE | `/choices`、`/choices/{section_id}` | 初選志願；POST `/choices/{section_id}/move` 調整順序 |
 | GET / POST / DELETE | `/enrollments`、`/enrollments/{section_id}` | 加選（可帶 `auth_code`）、退選 |
 | GET | `/course-table` | 選課清單、總學分、功課表用的節次 |
-| POST | `/course-table/email` | 郵寄選課清單給學生本人（**空殼**，B 在 `backend/app.py` 的 `TODO(B)` 接上 Gmail） |
+| POST | `/course-table/email` | 郵寄選課清單給學生本人（用 `gmail/gmail_service.py` 寄出，要先完成 `docs/gmail_integration.md` 的授權） |
 | GET | `/my-sections`、`/sections/{id}/students` | 老師：開課清單、修課名單 |
 | PUT | `/sections/{id}/grades/{student_id}` | 老師：打成績 |
 

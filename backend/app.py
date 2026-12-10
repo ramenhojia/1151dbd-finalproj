@@ -46,6 +46,7 @@ HTTP_STATUS = {
     'credit_limit': 409, 'schedule_conflict': 409, 'section_full': 409, 'code_used': 409,
     'already_in_list': 409,
     'internal_error': 500,
+    'email_failed': 502,
     'retryable_conflict': 503,
 }
 
@@ -285,15 +286,11 @@ def course_table(principal: Principal = Depends(require_user)):
 
 # ----------------
 # API：郵寄選課清單 ( 選課清單頁的「郵寄」按鈕 )
-#
-# ★ 給 B：Gmail 寄信接在這裡 ★
-#   目前是空殼：信件內容已經組好，但還沒有真的寄出去
-#   student_service.build_course_table_email() 回傳 data = {'to', 'subject', 'body'}
-#     - to：登入學生本人的 students.email ( 後端從資料庫查，不要改成前端傳入 )
-#     - subject、body：純文字的主旨和內文
-#   要做的事：在下面 TODO(B) 的地方呼叫寄信 ( gmail_sender.send_email 或 Gmail MCP tool )
-#   寄信失敗時回傳 Result(False, 'internal_error', '...', None)，前端會顯示錯誤訊息
-#   加選確認信 ( commit 後才寄、outbox ) 也可以共用同一個寄信函式
+#   1. student_service.build_course_table_email() 組好信件 data = {'to', 'subject', 'body'}
+#      to 是登入學生本人的 students.email ( 後端從資料庫查，不接受前端指定 )
+#   2. 用 B 的 gmail/gmail_service.py 寄出 ( 寄件人是授權過的 Gmail，見 docs/gmail_integration.md )
+#   寄信失敗 ( 套件沒裝、還沒授權、Gmail API 錯誤 ) 回傳 email_failed，前端顯示錯誤訊息
+#   這裡只讀資料庫、沒有交易，所以可以直接寄；加選確認信要等 commit 之後才寄
 # ----------------
 @app.post('/course-table/email', tags=['student'])
 def email_course_table(principal: Principal = Depends(require_user)):
@@ -302,12 +299,23 @@ def email_course_table(principal: Principal = Depends(require_user)):
         return respond(prepared)
     email = prepared.data
 
-    # TODO(B): 在這裡寄信，例如
-    #   sent = gmail_sender.send_email(email['to'], email['subject'], email['body'])
-    #   之後可以把 sent['message_id'] 放進下面回傳的 data
+    # 用到才 import：沒裝 Google 套件時，其他功能照常可以用
+    try:
+        from gmail.gmail_service import GmailNotificationService
+    except ImportError:
+        return respond(Result(False, 'email_failed',
+                              'Gmail packages are not installed. Run: pip install -r requirements.txt', None))
 
-    return respond(Result(True, 'ok', f"Course table sent to {email['to']}.",
-                          {'to': email['to'], 'subject': email['subject']}))
+    sent = GmailNotificationService().send_email(email['to'], email['subject'], email['body'])
+    if not sent['ok']:
+        # sent['code']：missing_credentials、invalid_token、authorization_error、gmail_api_error 等
+        return respond(Result(False, 'email_failed', f"{sent['code']}: {sent['message']}", None))
+
+    return respond(Result(True, 'ok', f"Course table sent to {email['to']}.", {
+        'to': email['to'],
+        'subject': email['subject'],
+        'message_id': sent['data']['message_id'],
+    }))
 
 
 # ----------------

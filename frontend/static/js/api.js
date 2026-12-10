@@ -37,7 +37,8 @@ var ERROR_TEXT = {
     credit_limit: '超過 18 學分上限',
     already_in_list: '已經在清單裡了',
     not_found: '查無此課程',
-    invalid_input: '輸入格式不正確'
+    invalid_input: '輸入格式不正確',
+    email_failed: '寄信失敗'
 };
 
 // 依 Result 顯示訊息；成功時顯示 successText
@@ -47,7 +48,7 @@ function showResult(result, successText) {
     } else {
         var text = ERROR_TEXT[result.code] || result.message;
         // 衝堂、學分、輸入錯誤等，後端訊息比較詳細，一起顯示
-        if (ERROR_TEXT[result.code] && ['schedule_conflict', 'credit_limit', 'duplicate_course', 'invalid_input'].indexOf(result.code) >= 0) {
+        if (ERROR_TEXT[result.code] && ['schedule_conflict', 'credit_limit', 'duplicate_course', 'invalid_input', 'email_failed'].indexOf(result.code) >= 0) {
             text += '（' + result.message + '）';
         }
         showMessage(text, false);
