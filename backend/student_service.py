@@ -315,7 +315,68 @@ def _add_course(connection, user_id, section_id, auth_code):
         'delete from wishlists where student_id = %s and section_id = %s',
         (student_id, section_id),
     )
+
+    # 加選確認信：先放進 outbox ( 同一個交易 )，commit 之後才由 backend/outbox.py 寄出
+    _queue_course_email(connection, student_id, section_id, 'add', total, bool(auth_code))
     return total
+
+
+# 把加選 / 退選確認信寫進 email_outbox ( action: 'add' 加選 / 'drop' 退選 )
+# 收件人用資料庫裡學生本人的 email；內容在當下組好，之後課程資料改了也不影響
+def _queue_course_email(connection, student_id, section_id, action, total, by_auth_code=False):
+    student = connection.execute(
+        'select name, student_number, email from students where student_id = %s',
+        (student_id,),
+    ).fetchone()
+    course = _course_details(connection, [section_id])[0]
+    verb = '加選' if action == 'add' else '退選'
+
+    lines = [
+        f"{student['name']} 同學您好：",
+        '',
+        f'您已成功{verb}以下課程：',
+        '',
+        f"課碼：{course['section_code']}",
+        f"課程：{course['title']}（{course['title_en']}）",
+        f"學分：{course['credits']}",
+        f"上課時間：{course['times'] or '未定'}",
+        f"教室：{course['rooms'] or '未定'}",
+        f"授課教師：{course['instructors'] or '未定'}",
+    ]
+    if action == 'add':
+        lines.append(f"加選方式：{'授權碼加選' if by_auth_code else '一般加選'}")
+    lines += ['', f'本學期目前共 {total} 學分。']
+    if action == 'drop':
+        lines.append('課程已放回待選清單，加退選期間可以再加選。')
+    lines += [
+        '若不是您本人操作，請盡快登入選課系統確認。',
+        '',
+        '國立臺灣科技大學選課系統（模擬）',
+    ]
+
+    connection.execute(
+        '''
+        insert into email_outbox (student_id, recipient, subject, body)
+        values (%s, %s, %s, %s)
+        ''',
+        (student_id, student['email'],
+         f"[選課系統] {verb}成功：{course['section_code']} {course['title']}", '\n'.join(lines)),
+    )
+
+
+# 某學期目前已選的總學分
+def _term_credits(connection, student_id, term):
+    row = connection.execute(
+        '''
+        select coalesce(sum(c.credit), 0) as total
+        from enrollments as e
+        join sections as sec on sec.section_id = e.section_id
+        join courses as c on c.course_id = sec.course_id
+        where e.student_id = %s and e.status = 'enrolled' and sec.term = %s
+        ''',
+        (student_id, term),
+    ).fetchone()
+    return row['total']
 
 
 # 寫入選課紀錄 ( 加選、初選抽籤、必修預選共用 )
@@ -554,6 +615,10 @@ def _drop_course(connection, user_id, section_id):
         'insert into wishlists (student_id, section_id) values (%s, %s) on conflict do nothing',
         (student['student_id'], section_id),
     )
+
+    # 退選確認信：和加選一樣先放進 outbox，commit 之後才寄
+    total = _term_credits(connection, student['student_id'], section['term'])
+    _queue_course_email(connection, student['student_id'], section_id, 'drop', total)
 
 
 # ----------------

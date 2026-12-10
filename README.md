@@ -29,6 +29,7 @@ finalproj/
 ├── data/                     課程資料 cs.xlsx / et.xlsx / tx.xlsx
 ├── backend/
 │   ├── app.py                FastAPI：頁面、登入、REST API（只轉接，規則都在 service）
+│   ├── outbox.py             寄出 email_outbox 裡待寄的信（加選確認信）
 │   ├── auth_service.py       登入驗證、登入者資料
 │   ├── student_service.py    學生功能：加退選、初選志願、抽籤、必修預選、待選清單、選課清單
 │   ├── instructor_service.py 老師功能：開課清單、修課名單、打成績
@@ -142,6 +143,16 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 | GET / POST / DELETE | `/enrollments`、`/enrollments/{section_id}` | 加選（可帶 `auth_code`）、退選 |
 | GET | `/course-table` | 選課清單、總學分、功課表用的節次 |
 | POST | `/course-table/email` | 郵寄選課清單給學生本人（用 `gmail/gmail_service.py` 寄出，要先完成 `docs/gmail_integration.md` 的授權） |
+
+### 加選確認信（outbox）
+
+加選（含授權碼加選）、退選成功都會寄確認信到學生本人的 email：
+
+1. 加選／退選的**同一個交易**寫入一筆 `email_outbox`（待寄）。失敗、rollback 的話這筆也不會存在。
+2. commit 之後，`app.py` 在背景呼叫 `backend/outbox.py` 的 `send_pending()` 寄出，寄完標成已寄。
+3. Gmail 還沒授權時信會留在 outbox，授權好之後執行 `python -m backend.outbox` 補寄。
+
+寄信要先完成 `docs/gmail_integration.md` 的 Gmail 授權。測試學生的 email 可以在 `.env` 設 `DEMO_EMAIL=你的信箱`，`seed.py` 會用 Gmail 的 `+` 別名（`你的帳號+b11415001@gmail.com`）讓信都寄到同一個信箱。
 | GET | `/my-sections`、`/sections/{id}/students` | 老師：開課清單、修課名單 |
 | PUT | `/sections/{id}/grades/{student_id}` | 老師：打成績 |
 
@@ -261,5 +272,5 @@ Python 這邊的欄位名稱（`credits`、`section_number` 等）用 SQL 別名
 - [ ] 學生 agent tools
 - [ ] 每頁右下角的聊天泡泡（`/chat`）
 - [ ] 老師網頁
-- [ ] Gmail 確認信（commit 之後才寄，outbox）
+- [x] Gmail：郵寄選課清單、加退選確認信（commit 之後才寄，outbox）
 - [ ] Google Calendar（有空再做）

@@ -15,7 +15,8 @@ drop table if exists
     authorization_codes,
     term_phases,
     wishlists,
-    first_round_choices
+    first_round_choices,
+    email_outbox
 cascade;
 
 drop function if exists is_eligible(integer, integer);
@@ -248,6 +249,29 @@ create table first_round_choices (
 
 
 --------------------
+-- 寄信 outbox
+-- 加選時在同一個交易寫入一筆待寄信件，commit 之後才由 backend/outbox.py 寄出
+-- 交易 rollback 的話這筆也一起消失，所以不會寄出「沒有選成功」的確認信
+--------------------
+create table email_outbox (
+    outbox_id       integer generated always as identity primary key,                       -- 流水號
+    student_id      integer not null references students (student_id),                      -- 收件學生
+    recipient       varchar(255) not null,                                                  -- 收件人 email ( 寫入當下學生的 email )
+    subject         varchar(255) not null,                                                  -- 主旨
+    body            text not null,                                                          -- 內文 ( 純文字 )
+    status          varchar(10) not null default 'pending'
+                    check (status in ('pending', 'sent', 'failed')),                        -- 狀態: pending 待寄 / sent 已寄 / failed 失敗 ( 不自動重寄 )
+    attempts        smallint not null default 0,                                            -- 嘗試寄送次數
+    last_error      text,                                                                   -- 最後一次錯誤訊息
+    message_id      varchar(255),                                                           -- Gmail 回傳的信件 id
+    created_at      timestamptz not null default current_timestamp,                         -- 建立時間
+    sent_at         timestamptz,                                                            -- 寄出時間
+    check ((status = 'sent') = (sent_at is not null))                                       -- 已寄才有寄出時間
+);
+
+
+
+--------------------
 -- 分班規則檢查
 -- 用法: select is_eligible(學生 id, 開課班級 id);
 -- agent 與網頁都呼叫這個函式，確保兩邊規則一致
@@ -287,6 +311,7 @@ create index on section_instructors (instructor_id);                            
 create index on sections (term);                                                            -- 查某學期開課
 create index on authorization_codes (section_id);                                           -- 查某班的授權碼
 create index on first_round_choices (section_id);                                           -- 初選分發
+create index on email_outbox (outbox_id) where status = 'pending';                         -- 找待寄信件
 
 
 

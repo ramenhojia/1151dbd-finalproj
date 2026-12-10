@@ -14,14 +14,14 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Form, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from backend import auth_service, instructor_service, student_service
+from backend import auth_service, instructor_service, outbox, student_service
 from backend.service_contracts import Principal, Result
 
 
@@ -207,18 +207,26 @@ def resolve_section(principal, body):
     return (found.data, None) if found.ok else (None, found)
 
 
+# 加選成功 ( 已經 commit ) 之後，回應送出後在背景寄 outbox 裡的確認信，不會拖慢加選
 @app.post('/enrollments', tags=['student'])
-def add_course(body: EnrollBody, principal: Principal = Depends(require_user)):
+def add_course(body: EnrollBody, background: BackgroundTasks, principal: Principal = Depends(require_user)):
     section_id, error = resolve_section(principal, body)
     if error:
         return respond(error)
     auth_code = body.auth_code.strip() if body.auth_code else None     # 空字串當作沒填
-    return respond(student_service.add_course(principal, section_id, auth_code or None))
+    result = student_service.add_course(principal, section_id, auth_code or None)
+    if result.ok:
+        background.add_task(outbox.send_pending)
+    return respond(result)
 
 
+# 退選成功 ( 已經 commit ) 之後，一樣在背景寄確認信
 @app.delete('/enrollments/{section_id}', tags=['student'])
-def drop_course(section_id: int, principal: Principal = Depends(require_user)):
-    return respond(student_service.drop_course(principal, section_id))
+def drop_course(section_id: int, background: BackgroundTasks, principal: Principal = Depends(require_user)):
+    result = student_service.drop_course(principal, section_id)
+    if result.ok:
+        background.add_task(outbox.send_pending)
+    return respond(result)
 
 
 # ----------------

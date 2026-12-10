@@ -146,7 +146,7 @@
                 if (!code) return showMessage('請輸入課碼', false);
                 if (!authCode) return showMessage('請輸入授權碼', false);
                 api('POST', '/enrollments', { code: code, auth_code: authCode }).then(function (result) {
-                    showResult(result, '授權碼加選成功：' + code.toUpperCase());
+                    showResult(result, '授權碼加選成功：' + code.toUpperCase() + '，確認信會寄到您的信箱');
                     if (result.ok) {
                         $('#codeInput, #authInput').val('');
                         loadMyCourses();

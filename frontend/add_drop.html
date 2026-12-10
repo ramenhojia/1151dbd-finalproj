@@ -171,16 +171,16 @@
                 e.preventDefault();
                 var code = $('#codeInput').val().trim();
                 if (!code) return;
-                api('POST', '/enrollments', { code: code }).then(afterChange('加選成功：' + code.toUpperCase()));
+                api('POST', '/enrollments', { code: code }).then(afterChange('加選成功：' + code.toUpperCase() + '，確認信會寄到您的信箱'));
                 $('#codeInput').val('');
             });
 
             $(document).on('click', '.js-add', function () {
-                api('POST', '/enrollments', { section_id: $(this).data('id') }).then(afterChange('加選成功'));
+                api('POST', '/enrollments', { section_id: $(this).data('id') }).then(afterChange('加選成功，確認信會寄到您的信箱'));
             });
             $(document).on('click', '.js-drop', function () {
                 if (!confirm('確定要退選「' + $(this).data('title') + '」嗎？')) return;
-                api('DELETE', '/enrollments/' + $(this).data('id')).then(afterChange('已退選，課程放回待選清單'));
+                api('DELETE', '/enrollments/' + $(this).data('id')).then(afterChange('已退選，課程放回待選清單，確認信會寄到您的信箱'));
             });
             $(document).on('click', '.js-unwish', function () {
                 api('DELETE', '/wishlist/' + $(this).data('id')).then(afterChange('已從待選清單移除'));
