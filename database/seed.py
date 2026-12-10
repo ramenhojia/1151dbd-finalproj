@@ -81,9 +81,10 @@ def student_email(number):
 # 建立「容量」那麼多位填充學生把這班選滿，學號座號從 91 開始 ( 不在登入頁的測試帳號選單裡 )
 # frontend/static/js/demo.js 的 demo 課程表用到這幾班
 FULL_SECTIONS = {
-    'CS1012701': ('B115150', '資工一甲'),   # Python程式設計：資工二甲01 demo 人滿
+    'CS1012701': ('B115150', '資工一甲'),   # Python程式設計：資工二乙02 demo 人滿
     'CS3044701': ('B112150', '資工四甲'),   # 遊戲企劃與設計原理：資工四甲03 demo 人滿
-    'ET3304701': ('B113020', '電子三甲'),   # 纖維光學導論：電子三甲01 demo 人滿
+    'ET163A010': ('B115020', '電子一甲'),   # 物理(上) 010 班：電子一甲03 demo 人滿 ( 006 班同時段還可以選 )
+    'TX4222701': ('B113040', '材料三甲'),   # 醫療器材概論：材料三甲12 demo 人滿
 }
 
 
@@ -91,10 +92,18 @@ FULL_SECTIONS = {
 # 授權碼可以略過選課範圍、可選班級、人數上限，但不能略過衝堂和 18 學分
 # 正式系統是老師發給學生；這裡固定寫死，frontend/auth_code.html 的 demo 表格列的是同一份
 DEMO_AUTH_CODES = {
-    'CS4993701': ['K7Q2M9XA', 'P3WZ8L6D'],   # 資工實務校外實習（五）：不開放電腦選課
-    'ET3502701': ['B5N1R7TE', 'Q8D3V6KS'],   # 計算機組織：限本系生（電子系）
-    'CS2002301': ['H8C4Y2VJ', 'M2T7X5RA'],   # 資料結構 301：限資工二甲
+    # 資工系
+    'CS4993701': ['K7Q2M9XA', 'P3WZ8L6D'],   # 資工實務校外實習（五）6 學分：不開放電腦選課 ( 資工四甲03 demo 超過 18 學分 )
+    'CS2002301': ['H8C4Y2VJ', 'M2T7X5RA'],   # 資料結構 301：限資工二甲 ( 資工二乙02 demo 已選同一門課的 302 班 )
     'CS2012701': ['W6F9P3LC', 'Z4J8N1QE'],   # 密碼學導論：限資工三、四年級
+    'CS1005301': ['R3K8T5WN', 'J6P2D9LX'],   # 資訊工程導論：限資工一 ( 材料三甲12 demo 衝堂 )
+    # 電子系
+    'ET3502701': ['B5N1R7TE', 'Q8D3V6KS'],   # 計算機組織：限本系生 ( 資工二乙02 demo 授權碼加選成功 )
+    'ET4802701': ['F4M7Y2HC', 'U9C3V6GZ'],   # 計算機演算法導論：限電子二、三 ( 材料三甲12 demo 授權碼加選成功 )
+    # 材料系
+    'TX4809701': ['N8E5A2QW', 'D7L4X9BS'],   # 軟物質科學：限三年級以上 ( 電子一甲03 demo 衝堂 )
+    'TX4121701': ['G2W6K8RJ', 'Y5H3N7TP'],   # 陶瓷材料：限三年級以上 ( 資工二乙02 demo 衝堂 )
+    'TX2113301': ['V6T9B4MS', 'C8Q2F5KD'],   # 有機化學(一)：限材料二甲 ( 電子一甲03 demo 授權碼加選成功 )
 }
  
  
@@ -217,6 +226,13 @@ def parse_eligible(eligible, note, dept_by_name):
                 'dept_name': dept_name,
             })
  
+    # 備註「加退選開放外系 / 全校…」：可選班級裡的「各系」只在加退選有效，初選只開放本系
+    #   ex: 軟物質科學 可選班級「四各系三+、四材料系三、四材料系四」→ 初選只有材料系三、四年級能選
+    if '加退選開放' in (note or ''):
+        for rule in rules:
+            if rule['dept_id'] is None:
+                rule['add_drop_only'] = True
+
     # 備註的學號規則，套用到還沒有除數的規則
     for segment in (note or '').split('／'):
         m = NOTE_PATTERN.match(segment.strip())
@@ -369,11 +385,11 @@ def import_excel(cur, xlsx_path, dept_by_name, valid_periods, instructor_cache):
             cur.execute(
                 '''
                 insert into section_eligible_classes
-                    (section_id, label, dept_id, year_level, class_no, divisor, allowed_remainders)
-                values (%s, %s, %s, %s, %s, %s, %s)
+                    (section_id, label, dept_id, year_level, class_no, divisor, allowed_remainders, add_drop_only)
+                values (%s, %s, %s, %s, %s, %s, %s, %s)
                 ''',
                 (section_id, r['label'], r['dept_id'], r['year_level'], r['class_no'],
-                 r['divisor'], r['remainders']),
+                 r['divisor'], r['remainders'], r.get('add_drop_only', False)),
             )
  
  

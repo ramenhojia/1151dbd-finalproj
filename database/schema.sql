@@ -20,6 +20,7 @@ drop table if exists
 cascade;
 
 drop function if exists is_eligible(integer, integer);
+drop function if exists is_eligible(integer, integer, boolean);
 
 
 -----------------
@@ -143,6 +144,7 @@ create table section_eligible_classes (
     class_no            smallint check (class_no between 0 and 2),                          -- 0: 甲, 1: 乙, 2: 丙, null: 不限
     divisor             smallint check (divisor >= 1),                                      -- 座號除數 ex: 2 / 4 ( null: 不限 )
     allowed_remainders  smallint[],                                                         -- 允許的餘數 ex: {1} 單 / {0} 雙 / {3} 除4餘3 ( null: 不限 )
+    add_drop_only       boolean not null default false,                                     -- 只在加退選有效 ex: 備註「加退選開放外系大三、大四選修」的「各系三+」( 初選只開放本系 )
     check ((divisor is null) = (allowed_remainders is null))                                -- 除數與餘數須同時存在或同時為空
 );
 
@@ -273,10 +275,11 @@ create table email_outbox (
 
 --------------------
 -- 分班規則檢查
--- 用法: select is_eligible(學生 id, 開課班級 id);
+-- 用法: select is_eligible(學生 id, 開課班級 id);          加退選 ( 所有規則都算 )
+--       select is_eligible(學生 id, 開課班級 id, true);    初選 ( 不算 add_drop_only 的規則 )
 -- agent 與網頁都呼叫這個函式，確保兩邊規則一致
 --------------------
-create function is_eligible(p_student_id integer, p_section_id integer)
+create function is_eligible(p_student_id integer, p_section_id integer, p_first_round boolean default false)
 returns boolean
 language sql stable
 as $$
@@ -296,6 +299,7 @@ as $$
                    substring(sec.term from 1 for 3)::smallint - s.entry_year + 1)           -- 年級 = 學年 - 入學年 + 1
               and (r.class_no   is null or r.class_no = s.class_no)                         -- 甲乙丙班
               and (r.divisor    is null or s.seat_no % r.divisor = any (r.allowed_remainders)) -- 座號餘數
+              and not (p_first_round and r.add_drop_only)                                   -- 初選時，只在加退選有效的規則不算
         );
 $$;
 

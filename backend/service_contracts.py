@@ -74,6 +74,8 @@ class RosterStudent:
     grade: Decimal | None
     status: EnrollmentStatus
     dropped_at: datetime | None
+    # 老師網頁新增 ( 放最後並給預設值，B 的測試按位置傳前 6 個參數不受影響 )
+    student_number: str = ""        # 學號 ex: B11415102
 
 
 @dataclass(frozen=True, slots=True)

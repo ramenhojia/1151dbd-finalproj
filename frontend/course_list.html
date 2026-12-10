@@ -61,12 +61,12 @@
 
             <div id="message" class="alert"></div>
 
-            <!-- 已選上的課（含必修預選、初選中選、加退選、授權碼選課） -->
+            <!-- 已選上的課（含必修預選、初選中選、加退選、授權碼選課）＋ 初選登記待抽籤的志願 -->
             <span class="ntust-pill">選課清單</span>
             <div class="total-credits" id="totalCredits"></div>
             <table class="table-ntust" id="courseTable">
                 <thead>
-                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>必/選</th><th>上課教師</th><th>上課節次</th><th>教室</th></tr>
+                    <tr><th>課碼</th><th>課程名稱</th><th>學分</th><th>必/選</th><th>上課教師</th><th>上課節次</th><th>教室</th><th>狀態</th></tr>
                 </thead>
                 <tbody></tbody>
             </table>
@@ -91,6 +91,9 @@
         .timetable td.period small { display: block; color: #000; }
         .timetable td.has-course { background: #fafafa; }
         .timetable td.has-course small { display: block; color: #000; }
+        /* 初選登記（待抽籤）：灰色 */
+        #courseTable tr.registered td { color: #888; }
+        .timetable .reg, .timetable .reg small { color: #999 !important; }
         /* 列印時不印導覽列、按鈕 */
         @media print {
             nav, .page-actions, #message, .alert { display: none !important; } *
@@ -101,15 +104,22 @@
     <script src="static/lib/bootstrap3/js/jquery.min.js"></script>
     <script src="static/lib/bootstrap3/js/bootstrap.min.js"></script>
     <script src="static/js/nav.js"></script>   <!-- 導覽列：姓名、階段切換 -->
+    <script src="static/js/chat.js"></script>  <!-- 右下角 AI 小幫手 -->
     <script src="static/js/api.js"></script>   <!-- 呼叫後端 API、顯示用的小函式 -->
     <script>
         var DAYS = ['M', 'T', 'W', 'R', 'F', 'S', 'U'];
         var DAY_NAMES = { M: '一', T: '二', W: '三', R: '四', F: '五', S: '六', U: '日' };
 
-        // 選課清單表格
+        // 選課清單表格：已選上的在前，初選登記（待抽籤）的在後
         function renderCourses(data) {
-            var rows = data.courses.map(function (c) {
-                return '<tr>' +
+            var registered = data.registered || [];
+            var list = data.courses.map(function (c) { return { c: c, status: '已選上' }; })
+                .concat(registered.map(function (c) {
+                    return { c: c, status: '初選登記<br><small>志願 ' + c.priority + '，待抽籤</small>', registered: true };
+                }));
+            var rows = list.map(function (item) {
+                var c = item.c;
+                return '<tr' + (item.registered ? ' class="registered"' : '') + '>' +
                     '<td>' + escapeHtml(c.section_code) + '</td>' +
                     '<td class="text-left">' + escapeHtml(c.title) + '<br><small class="text-muted">' + escapeHtml(c.title_en) + '</small></td>' +
                     '<td>' + c.credits + '</td>' +
@@ -117,17 +127,23 @@
                     '<td>' + escapeHtml(c.instructors || '') + '</td>' +
                     '<td>' + escapeHtml(c.times || '') + '</td>' +
                     '<td>' + escapeHtml(c.rooms || '') + '</td>' +
+                    '<td>' + item.status + '</td>' +
                     '</tr>';
             });
-            $('#courseTable tbody').html(rows.length ? rows.join('') : emptyRow(7, '目前沒有選上任何課程'));
-            $('#totalCredits').text('總學分：' + data.total_credits + ' / 18');
+            $('#courseTable tbody').html(rows.length ? rows.join('') : emptyRow(8, '目前沒有選上任何課程'));
+            var pending = registered.reduce(function (sum, c) { return sum + c.credits; }, 0);
+            $('#totalCredits').text('總學分：' + data.total_credits + ' / 18' +
+                (registered.length ? '（另有初選登記 ' + registered.length + ' 門、' + pending + ' 學分待抽籤，不算進總學分）' : ''));
         }
 
         // 功課表：把每門課的節次（ex: M6 M7 M8）放進對應的格子
         function renderTimetable(data) {
             var cells = {};            // 'M6' → [課程, ...]
             var usedDays = { M: 1, T: 1, W: 1, R: 1, F: 1, S:1, U:1 };            var usedPeriods = {};
-            data.courses.forEach(function (c) {
+            // 初選登記的也放進功課表（灰色、標「登記」），方便看志願有沒有衝堂
+            data.courses.concat((data.registered || []).map(function (c) {
+                return $.extend({ registered: true }, c);
+            })).forEach(function (c) {
                 (c.times || '').split(' ').filter(Boolean).forEach(function (slot) {
                     var day = slot.charAt(0), period = slot.slice(1);
                     (cells[slot] = cells[slot] || []).push(c);
@@ -150,7 +166,9 @@
                     var list = cells[d + p.period_code] || [];
                     html += list.length
                         ? '<td class="has-course">' + list.map(function (c) {
-                              return escapeHtml(c.title) + '<small>' + escapeHtml(c.rooms || '') + '</small>';
+                              return c.registered
+                                  ? '<span class="reg">' + escapeHtml(c.title) + '<small>登記・志願 ' + c.priority + '</small></span>'
+                                  : escapeHtml(c.title) + '<small>' + escapeHtml(c.rooms || '') + '</small>';
                           }).join('<hr style="margin:2px 0">') + '</td>'
                         : '<td></td>';
                 });
@@ -170,11 +188,16 @@
                 });
             });
 
-            api('GET', '/course-table').then(function (r) {
-                if (!r.ok) { showResult(r); return; }
-                renderCourses(r.data);
-                renderTimetable(r.data);
-            });
+            function loadTable() {
+                api('GET', '/course-table').then(function (r) {
+                    if (!r.ok) { showResult(r); return; }
+                    renderCourses(r.data);
+                    renderTimetable(r.data);
+                });
+            }
+            loadTable();
+            // 在聊天視窗加退選成功後重新讀（chat.js 發出 courses-changed）
+            document.addEventListener('courses-changed', loadTable);
         });
     </script>
 </body>

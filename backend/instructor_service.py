@@ -34,6 +34,10 @@ def list_my_sections(principal: Principal, term: str) -> Result[list[CourseSecti
                 """
                 SELECT sec.section_id, c.course_code, c.title, c.credit AS credits,
                        sec.section_no AS section_number, sec.term,
+                       -- 老師網頁用：完整課碼、英文課名、人數上限、目前修課人數
+                       sec.section_code, c.title_en, sec.capacity,
+                       (SELECT count(*) FROM public.enrollments AS e
+                        WHERE e.section_id = sec.section_id AND e.status = 'enrolled') AS enrolled_count,
                        m.day_of_week, p.start_time, p.end_time
                 FROM public.instructors AS i
                 LEFT JOIN (
@@ -69,6 +73,10 @@ def list_my_sections(principal: Principal, term: str) -> Result[list[CourseSecti
                 section_number=row["section_number"],
                 term=row["term"],
                 schedules=[],
+                section_code=row["section_code"],
+                title_en=row["title_en"],
+                capacity=row["capacity"],
+                enrolled_count=row["enrolled_count"],
             )
         if row["day_of_week"] is not None:
             sections[section_id].schedules.append(
@@ -100,7 +108,7 @@ def list_students(
             rows = connection.execute(
                 """
                 SELECT a.authorized,
-                       s.student_id, s.name, s.email, e.grade, e.status, e.dropped_at
+                       s.student_id, s.student_number, s.name, s.email, e.grade, e.status, e.dropped_at
                 FROM public.sections AS sec
                 CROSS JOIN LATERAL (
                     SELECT EXISTS (
@@ -115,7 +123,7 @@ def list_students(
                     AND (%(status)s = 'all' OR e.status = %(status)s)
                 LEFT JOIN public.students AS s ON s.student_id = e.student_id
                 WHERE sec.section_id = %(section_id)s
-                ORDER BY s.student_id
+                ORDER BY s.student_number
                 """,
                 {"user_id": principal.user_id, "section_id": section_id, "status": status},
             ).fetchall()
@@ -135,6 +143,7 @@ def list_students(
             grade=row["grade"],
             status=row["status"],
             dropped_at=row["dropped_at"],
+            student_number=row["student_number"],
         )
         for row in rows
         if row["student_id"] is not None

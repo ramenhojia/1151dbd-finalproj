@@ -437,10 +437,11 @@ def _check_scope(scope, student_dept_code, course_dept_code):
 
 
 # 分班規則 ( 系所、年級、班級、座號餘數 )
-def _check_eligible(connection, student_id, section_id):
+# first_round=True：初選登記、抽籤用，「只在加退選有效」的規則不算 ( ex: 加退選才開放外系 )
+def _check_eligible(connection, student_id, section_id, first_round=False):
     row = connection.execute(
-        'select is_eligible(%s, %s) as eligible',
-        (student_id, section_id),
+        'select is_eligible(%s, %s, %s) as eligible',
+        (student_id, section_id, first_round),
     ).fetchone()
     # is_eligible 回傳 true / false
     if not row['eligible']:
@@ -619,6 +620,49 @@ def _drop_course(connection, user_id, section_id):
     # 退選確認信：和加選一樣先放進 outbox，commit 之後才寄
     total = _term_credits(connection, student['student_id'], section['term'])
     _queue_course_email(connection, student['student_id'], section_id, 'drop', total)
+
+
+# ----------------
+# 試跑加選 / 退選 ( agent 用 )：跑一次和真的加退選完全一樣的檢查，最後一定 rollback，不會寫入任何東西
+#   agent 先用這個產生預覽，學生在聊天視窗按「確認」才呼叫真正的 add_course / drop_course
+# ----------------
+def check_add_course(principal, section_id, auth_code=None):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id):
+        return Result(False, 'invalid_input', 'Invalid section ID.', None)
+    if auth_code is not None and (not isinstance(auth_code, str) or not 1 <= len(auth_code) <= 16):
+        return Result(False, 'invalid_input', 'Invalid authorization code.', None)
+    try:
+        with get_connection() as connection:
+            with connection.transaction(force_rollback=True):      # 一定 rollback
+                total = _add_course(connection, principal.user_id, section_id, auth_code)
+        return Result(True, 'ok', 'The course can be added.', Registration(section_id, total, 'enrolled'))
+    except _Reject as e:
+        return Result(False, e.code, e.msg, None)
+    except (Error, KeyError, ValueError):
+        return Result(False, 'internal_error', 'Unable to check the course.', None)
+
+
+def check_drop_course(principal, section_id):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_id(section_id):
+        return Result(False, 'invalid_input', 'Invalid section ID.', None)
+    try:
+        with get_connection() as connection:
+            with connection.transaction(force_rollback=True):      # 一定 rollback
+                _drop_course(connection, principal.user_id, section_id)
+                row = connection.execute('select term from sections where section_id = %s', (section_id,)).fetchone()
+                student = _student_of(connection, principal.user_id)
+                total = _term_credits(connection, student['student_id'], row['term'])
+        return Result(True, 'ok', 'The course can be dropped.', Registration(section_id, total, 'dropped'))
+    except _Reject as e:
+        return Result(False, e.code, e.msg, None)
+    except (Error, KeyError, ValueError):
+        return Result(False, 'internal_error', 'Unable to check the course.', None)
 
 
 # ----------------
@@ -840,7 +884,7 @@ def _run_lottery(connection, student_id, student_dept_code, term):
                 raise _Reject('not_drawn', 'Not drawn in the lottery.')
             # 中籤 → 跟加選一樣檢查規則 ( 人數上限除外 )
             _check_scope(choice['enroll_scope'], student_dept_code, choice['dept_code'])
-            _check_eligible(connection, student_id, section_id)
+            _check_eligible(connection, student_id, section_id, first_round=True)
             _check_not_enrolled(connection, student_id, section_id, choice['course_id'], term)
             _check_conflict(connection, student_id, section_id, term)
             _check_credits(connection, student_id, choice['credit'], term)
@@ -1048,7 +1092,10 @@ def _blocked_reasons(connection, student_id, section_ids):
                    when sec.enroll_scope = 'closed' then 'section_closed'
                    when sec.enroll_scope = 'code_only' then 'code_required'
                    when sec.enroll_scope = 'dept' and d.dept_code <> s.dept_code then 'dept_only'
-                   when not is_eligible(s.student_id, sec.section_id) then 'not_eligible'
+                   -- 分班規則依這位學生目前的階段 ( 初選時「加退選才開放外系」的規則不算 )
+                   when not is_eligible(s.student_id, sec.section_id,
+                                        coalesce((select tp.phase from term_phases as tp
+                                       where tp.student_id = s.student_id and tp.term = sec.term), 'first') = 'first') then 'not_eligible'
                end as reason
         from sections as sec
         join courses as c on c.course_id = sec.course_id
@@ -1277,7 +1324,7 @@ def add_choice(principal, section_id):
 
         # 選課範圍、分班規則 ( 不符合的登記了也抽不到，先擋下來 )
         _check_scope(section['enroll_scope'], student['dept_code'], section['dept_code'])
-        _check_eligible(connection, student_id, section_id)
+        _check_eligible(connection, student_id, section_id, first_round=True)
 
         # 已經選上同一門課 ( ex: 必修預選 )
         _check_not_enrolled(connection, student_id, section_id, section['course_id'], term)
@@ -1430,11 +1477,113 @@ def list_course_table(principal, term):
         ).fetchall()
         return Result(True, 'ok', 'Course table loaded.', {
             'courses': courses,
-            'total_credits': sum(c['credits'] for c in courses),
+            'total_credits': sum(c['credits'] for c in courses),        # 只算已選上的
+            'registered': _registered_choices(connection, student['student_id'], term),
             'periods': [dict(p) for p in periods],
         })
 
     return _read(work, 'Unable to load your course table.')
+
+
+# 初選登記、還沒抽籤的志願 ( 選課清單顯示用，不算進總學分 )
+# 抽籤後中選的會變成 enrollments，未中選的不顯示
+def _registered_choices(connection, student_id, term):
+    rows = connection.execute(
+        '''
+        select ch.section_id, ch.priority
+        from first_round_choices as ch
+        join sections as sec on sec.section_id = ch.section_id
+        where ch.student_id = %s and sec.term = %s and ch.result = 'pending'
+        order by ch.priority
+        ''',
+        (student_id, term),
+    ).fetchall()
+    details = _course_details(connection, [r['section_id'] for r in rows])
+    for detail, row in zip(details, rows):
+        detail['priority'] = row['priority']
+    return details
+
+
+# ----------------
+# 我能選的課 ( agent 用 )：這位學生符合選課範圍、可選班級，而且還沒選同一門課的班
+#   只看這位學生能選的，最多 20 班 ( 不是列出整個資料庫 )
+#   status: available 可以加選 / full 已額滿 / conflict 衝堂 / credit_limit 超過學分
+# data: {'phase', 'total_credits', 'credit_limit', 'sections': [...]}
+# ----------------
+def list_available_courses(principal, term):
+    error = _check_student(principal)
+    if error:
+        return error
+    if not _valid_term(term):
+        return Result(False, 'invalid_input', 'Invalid term.', None)
+
+    def work(connection):
+        student = _student_of(connection, principal.user_id)
+        student_id = student['student_id']
+        rows = connection.execute(
+            '''
+            select sec.section_id
+            from sections as sec
+            join courses as c on c.course_id = sec.course_id
+            join departments as d on d.dept_id = c.dept_id
+            join students as s on s.student_id = %(student)s
+            where sec.term = %(term)s
+              and (sec.enroll_scope = 'open' or (sec.enroll_scope = 'dept' and d.dept_code = s.dept_code))
+              -- 分班規則依目前階段 ( 初選時「加退選才開放外系」的規則不算 )
+              and is_eligible(s.student_id, sec.section_id,
+                              coalesce((select tp.phase from term_phases as tp
+                                        where tp.student_id = s.student_id and tp.term = sec.term), 'first') = 'first')
+              -- 還沒選這門課 ( 任何一班 )
+              and not exists (
+                  select 1 from enrollments as e
+                  join sections as other on other.section_id = e.section_id
+                  where e.student_id = s.student_id and e.status = 'enrolled'
+                    and other.course_id = sec.course_id and other.term = sec.term)
+            order by sec.section_code
+            limit %(limit)s
+            ''',
+            {'student': student_id, 'term': term, 'limit': SEARCH_LIMIT},
+        ).fetchall()
+        section_ids = [r['section_id'] for r in rows]
+        courses = _course_details(connection, section_ids)
+
+        # 和已選課程衝堂的班：section_id → 衝堂的課碼
+        conflicts = {}
+        for r in connection.execute(
+            '''
+            select distinct new.section_id, sec.section_code
+            from schedules as new
+            join schedules as old
+              on old.day_of_week = new.day_of_week and old.period_code = new.period_code
+            join enrollments as e on e.section_id = old.section_id
+            join sections as sec on sec.section_id = old.section_id
+            where new.section_id = any(%s) and e.student_id = %s
+              and e.status = 'enrolled' and sec.term = %s
+            ''',
+            (section_ids, student_id, term),
+        ).fetchall():
+            conflicts.setdefault(r['section_id'], []).append(r['section_code'])
+
+        total = _term_credits(connection, student_id, term)
+        for c in courses:
+            if c['capacity'] and c['enrolled_count'] >= c['capacity']:
+                c['status'] = 'full'
+            elif c['section_id'] in conflicts:
+                c['status'] = 'conflict'
+            elif total + c['credits'] > MAX_CREDITS:
+                c['status'] = 'credit_limit'
+            else:
+                c['status'] = 'available'
+            c['conflicts_with'] = conflicts.get(c['section_id'], [])
+
+        return Result(True, 'ok', 'Available courses loaded.', {
+            'phase': _current_phase(connection, student_id, term),
+            'total_credits': total,
+            'credit_limit': MAX_CREDITS,
+            'sections': courses,
+        })
+
+    return _read(work, 'Unable to load available courses.')
 
 
 # ----------------
@@ -1469,6 +1618,7 @@ def build_course_table_email(principal, term):
         ).fetchall()
         courses = _course_details(connection, [r['section_id'] for r in rows])
         total = sum(c['credits'] for c in courses)
+        registered = _registered_choices(connection, student['student_id'], term)
 
         # 1151 → 115 學年度第 1 學期
         term_text = f'{term[:3]} 學年度第 {term[3]} 學期'
@@ -1482,6 +1632,10 @@ def build_course_table_email(principal, term):
             lines.append(f"{c['section_code']}  {c['title']}（{c['credits']} 學分）  {c['times'] or ''}  {c['rooms'] or ''}")
         if not courses:
             lines.append('（目前沒有選上任何課程）')
+        if registered:
+            lines += ['', f'初選登記（待抽籤，共 {len(registered)} 門、{sum(c["credits"] for c in registered)} 學分，不算進總學分）：', '']
+            for c in registered:
+                lines.append(f"志願 {c['priority']}  {c['section_code']}  {c['title']}（{c['credits']} 學分）  {c['times'] or ''}  {c['rooms'] or ''}")
         lines += ['', '國立臺灣科技大學選課系統（模擬）']
 
         return Result(True, 'ok', 'Email prepared.', {

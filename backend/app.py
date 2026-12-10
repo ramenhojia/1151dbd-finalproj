@@ -18,10 +18,11 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Form, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend import auth_service, instructor_service, outbox, student_service
+from backend.instructor_agent_routes import create_instructor_agent_router
 from backend.service_contracts import Principal, Result
 
 
@@ -31,8 +32,10 @@ load_dotenv(ROOT / '.env')
 
 TERM = os.environ.get('CURRENT_TERM', '1151')       # 目前學期
 
-# 需要登入才能看的頁面 ( 都在 frontend/ 底下 )
-PAGES = {'index.html', 'first_round.html', 'add_drop.html', 'auth_code.html', 'course_list.html'}
+# 需要登入才能看的頁面 ( 都在 frontend/ 底下 )，依身分分開：開到另一種身分的頁面會被導回自己的首頁
+STUDENT_PAGES = {'index.html', 'first_round.html', 'add_drop.html', 'auth_code.html', 'course_list.html'}
+TEACHER_PAGES = {'teacher.html'}
+HOME_PAGE = {'student': '/index.html', 'instructor': '/teacher.html'}      # 登入後的首頁
 
 # Result.code → HTTP 狀態碼
 HTTP_STATUS = {
@@ -126,7 +129,7 @@ def login(request: Request, Username: str = Form(''), Password: str = Form('')):
 
     request.session.clear()     # 換一個新的 session，避免沿用登入前的
     request.session['user'] = {'user_id': result.data.user_id, 'role': result.data.role}
-    return RedirectResponse('/index.html', status_code=303)
+    return RedirectResponse(HOME_PAGE.get(result.data.role, '/login.html'), status_code=303)
 
 
 @app.get('/logout', include_in_schema=False)
@@ -136,8 +139,9 @@ def logout(request: Request):
 
 
 @app.get('/', include_in_schema=False)
-def home():
-    return RedirectResponse('/index.html', status_code=303)
+def home(request: Request):
+    principal = current_principal(request)
+    return RedirectResponse(HOME_PAGE.get(principal.role, '/login.html') if principal else '/login.html', status_code=303)
 
 
 # ----------------
@@ -353,12 +357,74 @@ def set_grade(section_id: int, student_id: int, body: GradeBody,
 
 
 # ----------------
+# API：聊天泡泡 ( 每頁右下角，frontend/static/js/chat.js )
+#   學生 → agent/student_interface.py ( A )，老師 → agent/instructor_interface.py ( B )
+#   登入者從 session 取得，再交給 agent 的工具；LLM 沒辦法指定是誰
+#   agent 第一次用到才建立 ( 編譯 graph )，之後重複使用
+# ----------------
+_agents = {}
+
+
+def _student_agent():
+    if 'student' not in _agents:
+        from agent.student_interface import StudentAgentInterface
+        _agents['student'] = StudentAgentInterface()
+    return _agents['student']
+
+
+def _instructor_agent():
+    if 'instructor' not in _agents:
+        from agent.instructor_interface import InstructorAgentInterface
+        _agents['instructor'] = InstructorAgentInterface()
+    return _agents['instructor']
+
+
+class ChatBody(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+
+
+@app.post('/chat', tags=['agent'])
+def chat(body: ChatBody, principal: Principal = Depends(require_user)):
+    if principal.role == 'student':
+        return respond(_student_agent().query(principal, TERM, body.message))
+    if principal.role == 'instructor':
+        return respond(Result(**_instructor_agent().query(principal, body.message)))
+    return respond(Result(False, 'forbidden', 'Unsupported role.', None))
+
+
+class ConfirmBody(BaseModel):
+    id: str = Field(min_length=32, max_length=32)
+    approved: bool
+
+
+# 聊天視窗的「確認 / 取消」：agent 預覽過的加退選，學生按確認才真的執行 ( 只有學生 )
+@app.post('/chat/confirm', tags=['agent'])
+def chat_confirm(body: ConfirmBody, background: BackgroundTasks, principal: Principal = Depends(require_user)):
+    if principal.role != 'student':
+        return respond(Result(False, 'forbidden', 'Student access is required.', None))
+    result = _student_agent().confirm(principal, body.id, body.approved)
+    if result.ok and body.approved:
+        background.add_task(outbox.send_pending)        # 加退選確認信
+    return respond(result)
+
+
+# B 的老師 agent API：/instructor-agent/query、/instructor-agent/grade-updates/...
+# ( 老師網頁打成績用；要放在下面的 /{page} 之前 )
+app.include_router(create_instructor_agent_router(require_user, respond))
+
+
+# ----------------
 # 其他頁面 ( 放最後，避免搶走上面的路徑 )
 # ----------------
 @app.get('/{page}', include_in_schema=False)
 def html_page(page: str, request: Request):
-    if page not in PAGES or not (FRONTEND / page).is_file():
+    if page not in STUDENT_PAGES | TEACHER_PAGES or not (FRONTEND / page).is_file():
         return JSONResponse({'detail': 'Not Found'}, status_code=404)
-    if current_principal(request) is None:
+    principal = current_principal(request)
+    if principal is None:
         return RedirectResponse('/login.html', status_code=303)
+    # 老師開學生頁面、學生開老師頁面 → 導回自己的首頁 ( API 本身也會檢查身分 )
+    allowed = TEACHER_PAGES if principal.role == 'instructor' else STUDENT_PAGES
+    if page not in allowed:
+        return RedirectResponse(HOME_PAGE.get(principal.role, '/login.html'), status_code=303)
     return FileResponse(FRONTEND / page)
