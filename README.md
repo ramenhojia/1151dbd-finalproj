@@ -130,7 +130,7 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 | 加退選課 | `add_drop.html` | 加選、退選；待選清單會標示不能選的原因 |
 | 授權碼選課 | `auth_code.html` | 課碼＋授權碼加選；下方列出 demo 授權碼 |
 | 選課清單 | `course_list.html` | 已選課程＋初選登記（待抽籤）、總學分、功課表、列印、郵寄 |
-| 老師：我的授課 | `teacher.html` | 只列自己授課的班；點「名單／成績」看修課名單（修課中／已退選／全部），新增、修改成績（0–100，最多兩位小數），列印名單 |
+| 老師：我的授課 | `teacher.html` | 只列自己授課的班；點「名單／成績」看修課名單（修課中／已退選／全部），新增、修改成績（0–100，最多兩位小數），列印名單；產生授權碼（一次 1–10 組）並查看使用情形（哪位學生、何時使用） |
 
 ### 切換選課階段（demo）
 
@@ -189,6 +189,7 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 寄信要先完成 `docs/gmail_integration.md` 的 Gmail 授權。測試學生的 email 可以在 `.env` 設 `DEMO_EMAIL=你的信箱`，`seed.py` 會用 Gmail 的 `+` 別名（`你的帳號+b11415001@gmail.com`）讓信都寄到同一個信箱。
 | GET | `/my-sections`、`/sections/{id}/students` | 老師：開課清單、修課名單 |
 | PUT | `/sections/{id}/grades/{student_id}` | 老師：打成績 |
+| GET / POST | `/sections/{id}/auth-codes` | 老師：自己班的授權碼與使用情形、產生授權碼（`{"count": 1~10}`；每班未使用的最多 50 組） |
 
 POST 的 body 可以給 `section_id` 或 `code`（課碼）擇一。身分一律從 session 取得，不從網址或 body 取得。
 
@@ -306,6 +307,6 @@ Python 這邊的欄位名稱（`credits`、`section_number` 等）用 SQL 別名
 - [x] FastAPI 後端與 API，學生網頁改接 API
 - [x] 學生 agent（查詢）、每頁右下角的聊天泡泡（`/chat`）
 - [x] 學生 agent 加退選（先預覽、按確認才執行）
-- [x] 老師網頁（`teacher.html`：授課清單、修課名單、新增修改成績）
+- [x] 老師網頁（`teacher.html`：授課清單、修課名單、新增修改成績、發授權碼）
 - [x] Gmail：郵寄選課清單、加退選確認信（commit 之後才寄，outbox）
 - [ ] Google Calendar（有空再做）

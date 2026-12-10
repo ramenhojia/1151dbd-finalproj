@@ -78,6 +78,30 @@
                     <button type="button" class="btn btn-success" id="saveAllBtn" disabled>儲存全部變更</button>
                     <button type="button" class="btn btn-success" onclick="window.print()">列印名單</button>
                 </div>
+
+                <!-- 3. 授權碼：GET / POST /sections/{id}/auth-codes -->
+                <div id="codeBox">
+                    <span class="ntust-pill">授權碼</span>
+                    <div class="code-form">
+                        <label for="codeCount">產生</label>
+                        <select id="codeCount" class="form-control" style="width:70px;">
+                            <option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option>
+                            <option>6</option><option>7</option><option>8</option><option>9</option><option>10</option>
+                        </select>
+                        <span style="margin-right:8px;">組</span>
+                        <button type="button" class="btn btn-success" id="issueBtn">產生授權碼</button>
+                        <span class="roster-stats" id="codeStats"></span>
+                    </div>
+                    <div class="text-muted small" style="margin-bottom:4px;">
+                        把授權碼給學生，學生到「授權碼選課」輸入課碼＋授權碼加選。授權碼可以略過人數上限、可選班級、限本系等限制，但衝堂和 18 學分仍會檢查；每組只能用一次。
+                    </div>
+                    <table class="table-ntust" id="codeTable">
+                        <thead>
+                            <tr><th>#</th><th>授權碼</th><th>發放時間</th><th>發放教師</th><th>狀態</th><th>使用學生</th><th>使用時間</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
             </div>
 
         </div>
@@ -93,13 +117,17 @@
         #rosterTable tr.dropped td { color: #999; }
         #rosterTable .saved { color: #5cb85c; font-size: 12px; }
         #sectionTable tr.selected td { background: #fcf8e3; }
+        #codeBox { margin: 10px 0 40px; }
+        #codeTable .code { font-family: Consolas, monospace; font-size: 15px; letter-spacing: 1px; user-select: all; }
+        #codeTable tr.new td { background: #dff0d8; }
+        #codeTable tr.used td { color: #999; }
         /* 手機：不顯示 Email 欄 */
         @media (max-width: 600px) {
             #rosterTable th:nth-child(4), #rosterTable td:nth-child(4) { display: none; }
             #rosterTable input.grade { width: 64px; }
         }
         @media print {
-            nav, .page-actions, #message, .alert, .roster-bar label, #sectionTable, .ntust-pill:first-of-type { display: none !important; }
+            nav, .page-actions, #message, .alert, .roster-bar label, #sectionTable, .ntust-pill:first-of-type, #codeBox { display: none !important; }
             .row:first-child { height: auto !important; }
             #rosterTable input.grade { border: 0; }
         }
@@ -124,6 +152,7 @@
         var current = null;         // 目前看的班
 
         function errorText(r) {
+            if (r.code === 'invalid_input') return '輸入不正確（' + r.message + '）';
             return TEACHER_ERROR[r.code] || ERROR_TEXT[r.code] || r.message || '發生錯誤';
         }
 
@@ -183,6 +212,41 @@
             $('#rosterTitle').text((current.section_code || current.course_code) + ' ' + current.title + '　修課名單');
             $('#rosterBox').show();
             loadRoster();
+            loadCodes();
+        }
+
+        // ---------- 3. 授權碼 ----------
+        function formatTime(text) {
+            if (!text) return '';
+            var d = new Date(text);
+            function two(n) { return ('0' + n).slice(-2); }
+            return d.getFullYear() + '/' + two(d.getMonth() + 1) + '/' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+        }
+
+        // newCodes：剛產生的授權碼，標成綠色
+        function loadCodes(newCodes) {
+            var sectionId = current.section_id;
+            api('GET', '/sections/' + sectionId + '/auth-codes').then(function (r) {
+                if (!current || current.section_id !== sectionId) return;      // 已經換到別的班
+                if (!r.ok) { $('#codeTable tbody').html(emptyRow(7, '')); showMessage(errorText(r), false); return; }
+                var fresh = newCodes || [];
+                var used = 0;
+                var rows = r.data.map(function (c, i) {
+                    if (c.used_at) used++;
+                    var cls = c.used_at ? 'used' : (fresh.indexOf(c.code) >= 0 ? 'new' : '');
+                    return '<tr class="' + cls + '">' +
+                        '<td>' + (i + 1) + '</td>' +
+                        '<td class="code">' + escapeHtml(c.code) + '</td>' +
+                        '<td>' + formatTime(c.issued_at) + '</td>' +
+                        '<td>' + escapeHtml(c.issued_by) + '</td>' +
+                        '<td>' + (c.used_at ? '已使用' : '<span class="text-success">未使用</span>') + '</td>' +
+                        '<td>' + (c.used_at ? escapeHtml(c.student_number + ' ' + c.student_name) : '') + '</td>' +
+                        '<td>' + formatTime(c.used_at) + '</td>' +
+                        '</tr>';
+                });
+                $('#codeTable tbody').html(rows.length ? rows.join('') : emptyRow(7, '這班還沒有授權碼'));
+                $('#codeStats').text(r.data.length ? '共 ' + r.data.length + ' 組　已使用 ' + used + ' 組　未使用 ' + (r.data.length - used) + ' 組' : '');
+            });
         }
 
         function loadRoster() {
@@ -284,6 +348,19 @@
 
         $(function () {
             $('#sectionTable').on('click', '.js-open', function () { openSection($(this).data('id')); });
+
+            // 產生授權碼
+            $('#issueBtn').on('click', function () {
+                if (!current) return;
+                var button = $(this).prop('disabled', true);
+                var count = Number($('#codeCount').val());
+                api('POST', '/sections/' + current.section_id + '/auth-codes', { count: count }).then(function (r) {
+                    button.prop('disabled', false);
+                    if (r.ok !== true) { showMessage(errorText(r), false); return; }
+                    showMessage('已產生 ' + r.data.length + ' 組授權碼：' + r.data.join('、'), true);
+                    loadCodes(r.data);
+                });
+            });
             $('input[name=status]').on('change', function () {
                 if (hasUnsaved() && !confirm('還有成績沒有儲存，確定要切換嗎？')) return;
                 loadRoster();

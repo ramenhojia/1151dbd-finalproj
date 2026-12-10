@@ -356,6 +356,21 @@ def set_grade(section_id: int, student_id: int, body: GradeBody,
     return respond(instructor_service.set_grade(principal, section_id, student_id, body.grade))
 
 
+# 授權碼：老師看自己班的授權碼與使用情形、產生新的 ( 一次 1 ~ 10 組 )
+@app.get('/sections/{section_id}/auth-codes', tags=['instructor'])
+def section_auth_codes(section_id: int, principal: Principal = Depends(require_user)):
+    return respond(instructor_service.list_auth_codes(principal, section_id))
+
+
+class IssueBody(BaseModel):
+    count: int = Field(ge=1, le=10)
+
+
+@app.post('/sections/{section_id}/auth-codes', tags=['instructor'])
+def issue_auth_codes(section_id: int, body: IssueBody, principal: Principal = Depends(require_user)):
+    return respond(instructor_service.issue_auth_codes(principal, section_id, body.count))
+
+
 # ----------------
 # API：聊天泡泡 ( 每頁右下角，frontend/static/js/chat.js )
 #   學生 → agent/student_interface.py ( A )，老師 → agent/instructor_interface.py ( B )
