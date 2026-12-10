@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>教師授課管理 - 國立臺灣科技大學選課系統</title>
+    <link rel="stylesheet" href="/static/lib/bootstrap3/css/ntust.css">
+    <link rel="stylesheet" href="/static/css/course.css">
+    <link rel="stylesheet" href="/static/css/instructor.css">
+</head>
+<body class="instructor-page">
+    <nav class="navbar navbar-default navbar-fixed-top label-warning" aria-label="主導覽">
+        <div class="container-fluid">
+            <div class="navbar-header">
+                <button class="navbar-toggle collapsed" type="button" data-toggle="collapse" data-target="#navigation" aria-controls="navigation" aria-expanded="false">
+                    <span class="sr-only">切換導覽</span>
+                    <span class="icon-bar"></span><span class="icon-bar"></span><span class="icon-bar"></span>
+                </button>
+                <a class="navbar-brand" href="/instructor.html">國立臺灣科技大學選課系統</a>
+            </div>
+            <div class="collapse navbar-collapse" id="navigation">
+                <ul class="nav navbar-nav navbar-right">
+                    <li class="dropdown">
+                        <a href="#" class="dropdown-toggle" data-toggle="dropdown" role="button" aria-expanded="false">
+                            <span class="text-success" id="instructor-name">教師帳號</span> <span class="caret"></span>
+                        </a>
+                        <ul class="dropdown-menu instructor-profile" id="instructor-profile">
+                            <li>載入中…</li>
+                        </ul>
+                    </li>
+                    <li><a id="logout" href="/logout"><span class="text-success">登出</span></a></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container">
+        <h1>教師授課管理</h1>
+        <section aria-labelledby="sections-heading">
+            <h2 id="sections-heading" class="ntust-pill">我的授課班級</h2>
+            <p id="sections-status" class="text-muted" role="status">載入班級中…</p>
+            <div class="table-responsive" id="sections-table" hidden>
+                <table class="table-ntust">
+                    <thead><tr><th scope="col">課碼</th><th scope="col">課程名稱</th><th scope="col">班別</th><th scope="col">學期</th><th scope="col">操作</th></tr></thead>
+                    <tbody id="sections"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="roster" aria-labelledby="roster-heading" hidden>
+            <h2 id="roster-heading" class="ntust-pill" tabindex="-1">學生名單與成績</h2>
+            <p id="roster-course"></p>
+            <p id="roster-status" role="status"></p>
+            <div id="roster-content" hidden>
+                <div class="roster-tools">
+                    <label>搜尋學生 <input id="student-search" class="form-control" type="search" placeholder="學生 ID 或姓名"></label>
+                    <label>每頁筆數
+                        <select id="page-size" class="form-control"><option value="10">10</option><option value="20">20</option></select>
+                    </label>
+                    <button id="export-grades" type="button" class="btn btn-success">匯出 Excel</button>
+                </div>
+                <div class="table-responsive">
+                    <table class="table-ntust">
+                        <thead><tr><th scope="col">學生 ID</th><th scope="col">姓名</th><th scope="col">修課狀態</th><th scope="col">成績</th><th scope="col">操作</th></tr></thead>
+                        <tbody id="students"></tbody>
+                    </table>
+                </div>
+                <div class="roster-pagination">
+                    <button id="prev-page" class="btn btn-default" type="button">上一頁</button>
+                    <span id="page-summary" aria-live="polite"></span>
+                    <button id="next-page" class="btn btn-default" type="button">下一頁</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div class="modal fade" id="grade-modal" tabindex="-1" role="dialog" aria-labelledby="grade-title">
+        <div class="modal-dialog" role="document">
+            <form class="modal-content" id="grade-form">
+                <div class="modal-header"><h2 class="modal-title" id="grade-title">確認成績修改</h2></div>
+                <div class="modal-body">
+                    <p id="grade-context"></p>
+                    <label for="new-grade">新成績（0–100，最多兩位小數）</label>
+                    <input id="new-grade" class="form-control" type="number" min="0" max="100" step="0.01" required>
+                    <p id="grade-status" role="status"></p>
+                </div>
+                <div class="modal-footer">
+                    <button id="grade-cancel" class="btn btn-default" type="button" data-dismiss="modal">取消</button>
+                    <button id="grade-save" class="btn btn-success" type="submit">確認送出</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <button id="agent-open" class="btn btn-success agent-bubble" type="button" aria-controls="agent-panel" aria-expanded="false">開啟教師助理</button>
+    <aside id="agent-panel" class="panel panel-success agent-panel" aria-labelledby="agent-heading" hidden>
+        <div class="panel-heading">
+            <h2 class="panel-title" id="agent-heading">教師助理</h2>
+            <button id="agent-close" type="button" class="btn btn-xs btn-default" aria-label="最小化教師助理">最小化</button>
+        </div>
+        <div id="agent-messages" role="log" aria-label="對話紀錄"></div>
+        <form id="agent-form" class="panel-body">
+            <label for="agent-mode">操作</label>
+            <select id="agent-mode" class="form-control">
+                <option value="/instructor-agent/query">查詢</option>
+                <option value="/instructor-agent/grade-updates/prepare">準備成績修改</option>
+            </select>
+            <label for="agent-input">英文訊息</label>
+            <textarea id="agent-input" class="form-control" rows="2" placeholder="Show my courses for this term." required></textarea>
+            <button id="agent-send" type="submit" class="btn btn-success">送出</button>
+        </form>
+        <div id="agent-preview" class="panel-body" hidden>
+            <p id="agent-preview-text"></p>
+            <button id="agent-confirm" type="button" class="btn btn-success">確認修改</button>
+            <button id="agent-cancel" type="button" class="btn btn-default">取消修改</button>
+        </div>
+        <p id="agent-status" class="agent-status" role="status"></p>
+    </aside>
+
+    <script src="/static/lib/bootstrap3/js/jquery.min.js"></script>
+    <script src="/static/lib/bootstrap3/js/bootstrap.min.js"></script>
+    <script src="/static/js/api.js"></script>
+    <script src="/static/js/instructor.js"></script>
+</body>
+</html>

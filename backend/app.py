@@ -22,6 +22,8 @@ from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend import auth_service, instructor_service, student_service
+from backend.instructor_agent_routes import create_instructor_agent_router
+from backend.instructor_web import InstructorSessions, grades_workbook
 from backend.service_contracts import Principal, Result
 
 
@@ -51,6 +53,8 @@ HTTP_STATUS = {
 
 
 app = FastAPI(title='NTUST Course Registration (demo)')
+SESSION_MAX_AGE = 8 * 60 * 60
+instructor_sessions = InstructorSessions(SESSION_MAX_AGE)
 
 # session：登入後把 user_id、role 存在簽章過的 cookie，使用者改不了內容
 # SESSION_SECRET 寫在 .env；沒設定就每次啟動隨機產生 ( 重開伺服器後要重新登入 )
@@ -58,7 +62,7 @@ app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ.get('SESSION_SECRET') or secrets.token_hex(32),
     same_site='lax',
-    max_age=8 * 60 * 60,        # 8 小時後自動登出
+    max_age=SESSION_MAX_AGE,     # 8 小時後自動登出
 )
 
 # /static/... 對應 frontend/static/ ( css、js、圖片 )
@@ -92,6 +96,8 @@ def current_principal(request: Request) -> Principal | None:
     user = request.session.get('user')
     if not user:
         return None
+    if user['role'] == 'instructor' and instructor_sessions.get(request) is None:
+        return None
     return Principal(user['user_id'], user['role'])
 
 
@@ -111,7 +117,7 @@ def require_user(request: Request) -> Principal:
 @app.get('/login', include_in_schema=False)
 @app.get('/login.html', include_in_schema=False)
 def login_page(request: Request):
-    request.session.clear()
+    instructor_sessions.end(request)
     return FileResponse(FRONTEND / 'login.html')
 
 
@@ -123,19 +129,25 @@ def login(request: Request, Username: str = Form(''), Password: str = Form('')):
         # 303：讓瀏覽器用 GET 回到登入頁；?error= 之後可以讓頁面顯示錯誤訊息
         return RedirectResponse(f'/login.html?error={result.code}', status_code=303)
 
-    request.session.clear()     # 換一個新的 session，避免沿用登入前的
+    instructor_sessions.end(request)
     request.session['user'] = {'user_id': result.data.user_id, 'role': result.data.role}
+    if result.data.role == 'instructor':
+        instructor_sessions.start(request)
+        return RedirectResponse('/instructor.html', status_code=303)
     return RedirectResponse('/index.html', status_code=303)
 
 
 @app.get('/logout', include_in_schema=False)
 def logout(request: Request):
-    request.session.clear()
+    instructor_sessions.end(request)
     return RedirectResponse('/login.html', status_code=303)
 
 
 @app.get('/', include_in_schema=False)
-def home():
+def home(request: Request):
+    principal = current_principal(request)
+    if principal and principal.role == 'instructor':
+        return RedirectResponse('/instructor.html', status_code=303)
     return RedirectResponse('/index.html', status_code=303)
 
 
@@ -307,6 +319,38 @@ class GradeBody(BaseModel):
 def set_grade(section_id: int, student_id: int, body: GradeBody,
               principal: Principal = Depends(require_user)):
     return respond(instructor_service.set_grade(principal, section_id, student_id, body.grade))
+
+
+# ----------------
+# 教師頁面與成績下載
+# ----------------
+@app.get('/instructor.html', include_in_schema=False)
+def instructor_page(request: Request):
+    principal = current_principal(request)
+    if principal is None:
+        return RedirectResponse('/login.html', status_code=303)
+    if principal.role != 'instructor':
+        return respond(Result(False, 'forbidden', 'Instructor access is required.', None))
+    return FileResponse(FRONTEND / 'instructor.html', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/sections/{section_id}/grades.xlsx', tags=['instructor'])
+def export_grades(section_id: int, principal: Principal = Depends(require_user)):
+    if principal.role != 'instructor':
+        return respond(Result(False, 'forbidden', 'Instructor access is required.', None))
+    sections = instructor_service.list_my_sections(principal, TERM)
+    if not sections.ok:
+        return respond(sections)
+    section = next((item for item in sections.data if item.section_id == section_id), None)
+    if section is None:
+        return respond(Result(False, 'forbidden', 'Only the assigned instructor can export grades.', None))
+    roster = instructor_service.list_students(principal, section_id, 'enrolled')
+    if not roster.ok:
+        return respond(roster)
+    return grades_workbook(section, roster.data)
+
+
+app.include_router(create_instructor_agent_router(require_user, respond, instructor_sessions))
 
 
 # ----------------
