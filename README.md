@@ -119,7 +119,7 @@ conda activate dbd
 uvicorn backend.app:app --reload        # 在專案根目錄執行
 ```
 
-- 網頁：http://127.0.0.1:8000/ （沒登入會導到登入頁；登入後學生到 `index.html`、老師到 `teacher.html`，開到另一種身分的頁面會被導回自己的首頁）
+- 網頁：http://127.0.0.1:8000/ （沒登入會導到登入頁；登入後學生到 `index.html`、老師到 `instructor.html`；舊的 `teacher.html` 會依登入身分導向首頁）
 - API 測試頁：http://127.0.0.1:8000/docs （先在同一個瀏覽器登入）
 
 | 頁面 | 檔案 | 說明 |
@@ -130,7 +130,7 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 | 加退選課 | `add_drop.html` | 加選、退選；待選清單會標示不能選的原因 |
 | 授權碼選課 | `auth_code.html` | 課碼＋授權碼加選；下方列出 demo 授權碼 |
 | 選課清單 | `course_list.html` | 已選課程＋初選登記（待抽籤）、總學分、功課表、列印、郵寄 |
-| 老師：我的授課 | `teacher.html` | 只列自己授課的班；點「名單／成績」看修課名單（修課中／已退選／全部），新增、修改成績（0–100，最多兩位小數），列印名單；產生授權碼（一次 1–10 組）並查看使用情形（哪位學生、何時使用） |
+| 老師：我的授課 | `instructor.html` | 查看自己的班級、搜尋及分頁名單、確認成績修改、下載 Excel、管理授權碼及使用教師 Agent |
 
 ### 切換選課階段（demo）
 
@@ -155,14 +155,17 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 | GET | `/course-table` | 選課清單、總學分、功課表用的節次 |
 | POST | `/chat` | AI 小幫手（英文）；學生、老師依登入身分轉給不同 agent |
 | POST | `/chat/confirm` | 學生按聊天視窗的「確認 / 取消」，執行 agent 預覽過的加退選 |
-| POST | `/instructor-agent/...` | B 的老師 agent：查詢、打成績（先預覽再確認） |
+| POST | `/instructor-agent/...` | 教師 agent：查詢、成績預覽與確認 |
+| GET | `/sections/{section_id}/grades.xlsx` | 教師匯出所授班級的有效修課名單 |
+| GET / POST | `/sections/{section_id}/auth-codes` | 教師查詢及發放所授班級的授權碼 |
 | POST | `/course-table/email` | 郵寄選課清單給學生本人（用 `gmail/gmail_service.py` 寄出，要先完成 `docs/gmail_integration.md` 的授權） |
 
 ### AI 小幫手（聊天泡泡）
 
-每頁右下角的「AI」泡泡，用**英文**問問題（Llama 3.2 3B 用英文比較穩）。要先安裝 [Ollama](https://ollama.com) 並 `ollama pull llama3.2:3b`。
+學生頁與教師頁右下角的聊天泡泡都使用**英文**（Llama 3.2 3B 用英文比較穩）。要先安裝 [Ollama](https://ollama.com) 並 `ollama pull llama3.2:3b`。
 
-- `POST /chat`：學生轉給 `agent/student_interface.py`，老師轉給 B 的 `agent/instructor_interface.py`。
+- 學生頁使用 `/chat` 和 `/chat/confirm`。教師頁使用 `/instructor-agent/...`；既有 `/chat` 教師唯讀查詢仍會使用同一個教師 Agent。
+- 教師 session 與待確認成績保存在程序記憶體。整合測試請使用單一 Uvicorn worker。
 - 學生 agent 的工具（`agent/student_tools.py`）：`search_courses`（課碼或課名，最多 20 班）、`list_available_courses`（我能選的課，分成可選／額滿／衝堂／超過學分，最多 20 班）、`list_my_courses`（我的選課、總學分）、`get_my_phase`（目前階段）、`request_add_course`、`request_drop_course`（加退選預覽）。
 - `list_available_courses` 和加退選預覽的結果直接當回答（`return_direct`），不讓模型轉述：測試時 3B 模型會把額滿的課列成可選、甚至自己編課。
 - 登入者由伺服器從 session 帶入工具，LLM 沒辦法指定是哪個學生。
@@ -307,6 +310,7 @@ Python 這邊的欄位名稱（`credits`、`section_number` 等）用 SQL 別名
 - [x] FastAPI 後端與 API，學生網頁改接 API
 - [x] 學生 agent（查詢）、每頁右下角的聊天泡泡（`/chat`）
 - [x] 學生 agent 加退選（先預覽、按確認才執行）
-- [x] 老師網頁（`teacher.html`：授課清單、修課名單、新增修改成績、發授權碼）
+- [x] 教師網頁（`instructor.html`：授課清單、名單及分頁、成績確認、Excel 匯出和授權碼管理）
+- [x] 教師 Agent 查詢與人工確認評分
 - [x] Gmail：郵寄選課清單、加退選確認信（commit 之後才寄，outbox）
 - [ ] Google Calendar（有空再做）

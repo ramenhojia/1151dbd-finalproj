@@ -21,8 +21,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
+from agent.instructor_interface import InstructorAgentInterface
 from backend import auth_service, instructor_service, outbox, student_service
 from backend.instructor_agent_routes import create_instructor_agent_router
+from backend.instructor_web import InstructorSessions, grades_workbook
 from backend.service_contracts import Principal, Result
 
 
@@ -34,8 +36,7 @@ TERM = os.environ.get('CURRENT_TERM', '1151')       # 目前學期
 
 # 需要登入才能看的頁面 ( 都在 frontend/ 底下 )，依身分分開：開到另一種身分的頁面會被導回自己的首頁
 STUDENT_PAGES = {'index.html', 'first_round.html', 'add_drop.html', 'auth_code.html', 'course_list.html'}
-TEACHER_PAGES = {'teacher.html'}
-HOME_PAGE = {'student': '/index.html', 'instructor': '/teacher.html'}      # 登入後的首頁
+HOME_PAGE = {'student': '/index.html', 'instructor': '/instructor.html'}      # 登入後的首頁
 
 # Result.code → HTTP 狀態碼
 HTTP_STATUS = {
@@ -55,6 +56,9 @@ HTTP_STATUS = {
 
 
 app = FastAPI(title='NTUST Course Registration (demo)')
+SESSION_MAX_AGE = 8 * 60 * 60
+instructor_sessions = InstructorSessions(SESSION_MAX_AGE)
+instructor_agent = InstructorAgentInterface()
 
 # session：登入後把 user_id、role 存在簽章過的 cookie，使用者改不了內容
 # SESSION_SECRET 寫在 .env；沒設定就每次啟動隨機產生 ( 重開伺服器後要重新登入 )
@@ -62,7 +66,7 @@ app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ.get('SESSION_SECRET') or secrets.token_hex(32),
     same_site='lax',
-    max_age=8 * 60 * 60,        # 8 小時後自動登出
+    max_age=SESSION_MAX_AGE,     # 8 小時後自動登出
 )
 
 # /static/... 對應 frontend/static/ ( css、js、圖片 )
@@ -96,6 +100,8 @@ def current_principal(request: Request) -> Principal | None:
     user = request.session.get('user')
     if not user:
         return None
+    if user['role'] == 'instructor' and instructor_sessions.get(request) is None:
+        return None
     return Principal(user['user_id'], user['role'])
 
 
@@ -115,7 +121,7 @@ def require_user(request: Request) -> Principal:
 @app.get('/login', include_in_schema=False)
 @app.get('/login.html', include_in_schema=False)
 def login_page(request: Request):
-    request.session.clear()
+    instructor_sessions.end(request)
     return FileResponse(FRONTEND / 'login.html')
 
 
@@ -127,14 +133,16 @@ def login(request: Request, Username: str = Form(''), Password: str = Form('')):
         # 303：讓瀏覽器用 GET 回到登入頁；?error= 之後可以讓頁面顯示錯誤訊息
         return RedirectResponse(f'/login.html?error={result.code}', status_code=303)
 
-    request.session.clear()     # 換一個新的 session，避免沿用登入前的
+    instructor_sessions.end(request)
     request.session['user'] = {'user_id': result.data.user_id, 'role': result.data.role}
+    if result.data.role == 'instructor':
+        instructor_sessions.start(request)
     return RedirectResponse(HOME_PAGE.get(result.data.role, '/login.html'), status_code=303)
 
 
 @app.get('/logout', include_in_schema=False)
 def logout(request: Request):
-    request.session.clear()
+    instructor_sessions.end(request)
     return RedirectResponse('/login.html', status_code=303)
 
 
@@ -359,23 +367,27 @@ def set_grade(section_id: int, student_id: int, body: GradeBody,
 # 授權碼：老師看自己班的授權碼與使用情形、產生新的 ( 一次 1 ~ 10 組 )
 @app.get('/sections/{section_id}/auth-codes', tags=['instructor'])
 def section_auth_codes(section_id: int, principal: Principal = Depends(require_user)):
-    return respond(instructor_service.list_auth_codes(principal, section_id))
+    response = respond(instructor_service.list_auth_codes(principal, section_id))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 class IssueBody(BaseModel):
-    count: int = Field(ge=1, le=10)
+    count: int = Field(strict=True, ge=1, le=instructor_service.MAX_ISSUE)
 
 
 @app.post('/sections/{section_id}/auth-codes', tags=['instructor'])
 def issue_auth_codes(section_id: int, body: IssueBody, principal: Principal = Depends(require_user)):
-    return respond(instructor_service.issue_auth_codes(principal, section_id, body.count))
+    response = respond(instructor_service.issue_auth_codes(principal, section_id, body.count))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 # ----------------
 # API：聊天泡泡 ( 每頁右下角，frontend/static/js/chat.js )
 #   學生 → agent/student_interface.py ( A )，老師 → agent/instructor_interface.py ( B )
 #   登入者從 session 取得，再交給 agent 的工具；LLM 沒辦法指定是誰
-#   agent 第一次用到才建立 ( 編譯 graph )，之後重複使用
+#   學生 agent 首次使用時建立；教師聊天與確認路由共用同一個 instance
 # ----------------
 _agents = {}
 
@@ -387,13 +399,6 @@ def _student_agent():
     return _agents['student']
 
 
-def _instructor_agent():
-    if 'instructor' not in _agents:
-        from agent.instructor_interface import InstructorAgentInterface
-        _agents['instructor'] = InstructorAgentInterface()
-    return _agents['instructor']
-
-
 class ChatBody(BaseModel):
     message: str = Field(min_length=1, max_length=500)
 
@@ -403,7 +408,7 @@ def chat(body: ChatBody, principal: Principal = Depends(require_user)):
     if principal.role == 'student':
         return respond(_student_agent().query(principal, TERM, body.message))
     if principal.role == 'instructor':
-        return respond(Result(**_instructor_agent().query(principal, body.message)))
+        return respond(Result(**instructor_agent.query(principal, body.message)))
     return respond(Result(False, 'forbidden', 'Unsupported role.', None))
 
 
@@ -423,9 +428,45 @@ def chat_confirm(body: ConfirmBody, background: BackgroundTasks, principal: Prin
     return respond(result)
 
 
-# B 的老師 agent API：/instructor-agent/query、/instructor-agent/grade-updates/...
-# ( 老師網頁打成績用；要放在下面的 /{page} 之前 )
-app.include_router(create_instructor_agent_router(require_user, respond))
+# ----------------
+# 教師頁面與成績下載
+# ----------------
+@app.get('/instructor.html', include_in_schema=False)
+def instructor_page(request: Request):
+    principal = current_principal(request)
+    if principal is None:
+        return RedirectResponse('/login.html', status_code=303)
+    if principal.role != 'instructor':
+        return respond(Result(False, 'forbidden', 'Instructor access is required.', None))
+    return FileResponse(FRONTEND / 'instructor.html', headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/sections/{section_id}/grades.xlsx', tags=['instructor'])
+def export_grades(section_id: int, principal: Principal = Depends(require_user)):
+    if principal.role != 'instructor':
+        return respond(Result(False, 'forbidden', 'Instructor access is required.', None))
+    sections = instructor_service.list_my_sections(principal, TERM)
+    if not sections.ok:
+        return respond(sections)
+    section = next((item for item in sections.data if item.section_id == section_id), None)
+    if section is None:
+        return respond(Result(False, 'forbidden', 'Only the assigned instructor can export grades.', None))
+    roster = instructor_service.list_students(principal, section_id, 'enrolled')
+    if not roster.ok:
+        return respond(roster)
+    return grades_workbook(section, roster.data)
+
+
+@app.get('/teacher.html', include_in_schema=False)
+def legacy_teacher_page(request: Request):
+    principal = current_principal(request)
+    destination = HOME_PAGE.get(principal.role, '/login.html') if principal else '/login.html'
+    return RedirectResponse(destination, status_code=303)
+
+
+app.include_router(
+    create_instructor_agent_router(require_user, respond, instructor_sessions, interface=instructor_agent)
+)
 
 
 # ----------------
@@ -433,13 +474,12 @@ app.include_router(create_instructor_agent_router(require_user, respond))
 # ----------------
 @app.get('/{page}', include_in_schema=False)
 def html_page(page: str, request: Request):
-    if page not in STUDENT_PAGES | TEACHER_PAGES or not (FRONTEND / page).is_file():
+    if page not in STUDENT_PAGES or not (FRONTEND / page).is_file():
         return JSONResponse({'detail': 'Not Found'}, status_code=404)
     principal = current_principal(request)
     if principal is None:
         return RedirectResponse('/login.html', status_code=303)
-    # 老師開學生頁面、學生開老師頁面 → 導回自己的首頁 ( API 本身也會檢查身分 )
-    allowed = TEACHER_PAGES if principal.role == 'instructor' else STUDENT_PAGES
-    if page not in allowed:
+    # 老師開學生頁面 → 導回教師首頁
+    if principal.role != 'student':
         return RedirectResponse(HOME_PAGE.get(principal.role, '/login.html'), status_code=303)
     return FileResponse(FRONTEND / page)

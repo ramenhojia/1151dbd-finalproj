@@ -227,7 +227,7 @@ def set_grade(
 
 
 # ----------------
-# 授權碼 ( 老師網頁 teacher.html 用 )
+# 教師授權碼管理
 #   老師只能看、只能發自己授課的班 ( section_instructors )
 #   學生拿授權碼到「授權碼選課」加選：可以略過選課範圍、可選班級、人數上限，但衝堂和 18 學分還是要檢查
 #   ( 學生使用授權碼的規則在 student_service._use_auth_code )
