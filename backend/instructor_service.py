@@ -1,3 +1,4 @@
+import secrets
 from decimal import Decimal
 
 from psycopg import Error
@@ -214,3 +215,134 @@ def set_grade(
             return Result(False, "internal_error", "Unable to save the grade.", None)
 
     return Result(False, "retryable_conflict", "Unable to save the grade after three attempts.", None)
+
+
+# ----------------
+# 教師授權碼管理
+#   老師只能看、只能發自己授課的班 ( section_instructors )
+#   學生拿授權碼到「授權碼選課」加選：可以略過選課範圍、可選班級、人數上限，但衝堂和 18 學分還是要檢查
+#   ( 學生使用授權碼的規則在 student_service._use_auth_code )
+# ----------------
+AUTH_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # 去掉容易看錯的 0 O 1 I
+AUTH_CODE_LENGTH = 8
+MAX_ISSUE = 10              # 一次最多產生幾組
+MAX_UNUSED = 50             # 每班最多同時有幾組未使用的
+
+
+def _instructor_error(principal):
+    if (
+        not isinstance(principal, Principal)
+        or type(principal.user_id) is not int
+        or not 1 <= principal.user_id <= 2_147_483_647
+    ):
+        return Result(False, "unauthenticated", "Authentication is required.", None)
+    if principal.role != "instructor":
+        return Result(False, "forbidden", "Instructor access is required.", None)
+    return None
+
+
+def _valid_section_id(section_id):
+    return type(section_id) is int and 1 <= section_id <= 2_147_483_647
+
+
+# 登入的老師在這班的 instructor_id；不是這班的老師 → None
+def _assigned_instructor(connection, section_id, user_id):
+    row = connection.execute(
+        """
+        SELECT i.instructor_id
+        FROM public.section_instructors AS si
+        JOIN public.instructors AS i ON i.instructor_id = si.instructor_id
+        WHERE si.section_id = %s AND i.user_id = %s
+        """,
+        (section_id, user_id),
+    ).fetchone()
+    return row["instructor_id"] if row else None
+
+
+# 這班的授權碼和使用情形 ( 新發的在前 )
+# data: [{code, issued_at, issued_by, used_at, student_number, student_name}, ...]
+def list_auth_codes(principal: Principal, section_id: int) -> Result[list[dict]]:
+    error = _instructor_error(principal)
+    if error:
+        return error
+    if not _valid_section_id(section_id):
+        return Result(False, "invalid_input", "Invalid section ID.", None)
+
+    try:
+        with get_connection() as connection:
+            if connection.execute(
+                "SELECT 1 FROM public.sections WHERE section_id = %s", (section_id,)
+            ).fetchone() is None:
+                return Result(False, "not_found", "Section not found.", None)
+            if _assigned_instructor(connection, section_id, principal.user_id) is None:
+                return Result(False, "forbidden", "Only the assigned instructor can view authorization codes.", None)
+            rows = connection.execute(
+                """
+                SELECT a.code, a.issued_at, i.name AS issued_by, a.used_at,
+                       s.student_number, s.name AS student_name
+                FROM public.authorization_codes AS a
+                JOIN public.instructors AS i ON i.instructor_id = a.issued_by
+                LEFT JOIN public.students AS s ON s.student_id = a.used_by
+                WHERE a.section_id = %s
+                ORDER BY a.issued_at DESC, a.code
+                """,
+                (section_id,),
+            ).fetchall()
+    except (Error, KeyError, ValueError):
+        return Result(False, "internal_error", "Unable to load authorization codes.", None)
+    return Result(True, "ok", "Authorization codes loaded.", [dict(row) for row in rows])
+
+
+# 產生 count 組授權碼 ( 1 ~ MAX_ISSUE )，發放者記為登入的老師
+# data: 新的授權碼 [code, ...]
+def issue_auth_codes(principal: Principal, section_id: int, count: int) -> Result[list[str]]:
+    error = _instructor_error(principal)
+    if error:
+        return error
+    if not _valid_section_id(section_id):
+        return Result(False, "invalid_input", "Invalid section ID.", None)
+    if type(count) is not int or not 1 <= count <= MAX_ISSUE:
+        return Result(False, "invalid_input", f"You can issue 1 to {MAX_ISSUE} codes at a time.", None)
+
+    for _ in range(3):
+        try:
+            with get_connection() as connection:
+                # 鎖住這班，同時發放時「未使用的數量」不會算錯
+                if connection.execute(
+                    "SELECT 1 FROM public.sections WHERE section_id = %s FOR UPDATE", (section_id,)
+                ).fetchone() is None:
+                    return Result(False, "not_found", "Section not found.", None)
+                instructor_id = _assigned_instructor(connection, section_id, principal.user_id)
+                if instructor_id is None:
+                    return Result(False, "forbidden", "Only the assigned instructor can issue authorization codes.", None)
+
+                unused = connection.execute(
+                    "SELECT count(*) AS n FROM public.authorization_codes WHERE section_id = %s AND used_by IS NULL",
+                    (section_id,),
+                ).fetchone()["n"]
+                if unused + count > MAX_UNUSED:
+                    return Result(False, "invalid_input",
+                                  f"This section already has {unused} unused codes (limit {MAX_UNUSED}).", None)
+
+                # 隨機產生；萬一和現有的重複 ( 主鍵衝突 ) 就跳過再產生
+                codes = []
+                while len(codes) < count:
+                    code = "".join(secrets.choice(AUTH_CODE_ALPHABET) for _ in range(AUTH_CODE_LENGTH))
+                    inserted = connection.execute(
+                        """
+                        INSERT INTO public.authorization_codes (code, section_id, issued_by)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (code) DO NOTHING
+                        RETURNING code
+                        """,
+                        (code, section_id, instructor_id),
+                    ).fetchone()
+                    if inserted:
+                        codes.append(inserted["code"])
+            return Result(True, "ok", f"Issued {len(codes)} authorization codes.", codes)
+        except (DeadlockDetected, SerializationFailure):
+            continue
+        except (Error, KeyError, ValueError):
+            return Result(False, "internal_error", "Unable to issue authorization codes.", None)
+
+    return Result(False, "retryable_conflict", "Unable to issue authorization codes after three attempts.", None)

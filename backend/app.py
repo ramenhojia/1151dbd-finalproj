@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Form, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend import auth_service, instructor_service, student_service
@@ -319,6 +319,24 @@ class GradeBody(BaseModel):
 def set_grade(section_id: int, student_id: int, body: GradeBody,
               principal: Principal = Depends(require_user)):
     return respond(instructor_service.set_grade(principal, section_id, student_id, body.grade))
+
+
+@app.get('/sections/{section_id}/auth-codes', tags=['instructor'])
+def section_auth_codes(section_id: int, principal: Principal = Depends(require_user)):
+    response = respond(instructor_service.list_auth_codes(principal, section_id))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+class IssueBody(BaseModel):
+    count: int = Field(strict=True, ge=1, le=instructor_service.MAX_ISSUE)
+
+
+@app.post('/sections/{section_id}/auth-codes', tags=['instructor'])
+def issue_auth_codes(section_id: int, body: IssueBody, principal: Principal = Depends(require_user)):
+    response = respond(instructor_service.issue_auth_codes(principal, section_id, body.count))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 # ----------------

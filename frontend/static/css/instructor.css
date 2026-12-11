@@ -3,7 +3,7 @@
 .instructor-page h1 { margin: 18px 0 24px; font-size: 28px; }
 .instructor-page .ntust-pill { font-size: 16px; }
 .instructor-profile li { padding: 4px 16px; overflow-wrap: anywhere; }
-#roster { margin-top: 30px; scroll-margin-top: 75px; }
+#roster, #authorization-codes { margin-top: 30px; scroll-margin-top: 75px; }
 .roster-tools, .roster-pagination { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
 .roster-tools label { margin-bottom: 0; }
 .roster-pagination { justify-content: center; align-items: center; }

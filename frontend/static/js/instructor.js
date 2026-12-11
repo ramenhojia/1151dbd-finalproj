@@ -40,6 +40,9 @@
     let page = 1;
     let rosterRequest = 0;
     let gradeEdit;
+    let leaving = false;
+    let codeRequest = 0;
+    const issuingSections = new Set();
 
     async function loadProfile() {
         try {
@@ -74,6 +77,7 @@
         if (show) {
             page = 1;
             byId('student-search').value = '';
+            loadAuthCodes(item);
         }
         byId('roster').hidden = false;
         byId('roster-content').hidden = true;
@@ -124,6 +128,80 @@
         byId('prev-page').disabled = page === 1;
         byId('next-page').disabled = page === pages;
     }
+
+    const authCodesUrl = item => '/sections/' + item.section_id + '/auth-codes';
+
+    async function loadAuthCodes(item, issued = 0) {
+        if (leaving) return;
+        const sequence = ++codeRequest;
+        byId('authorization-codes').hidden = false;
+        byId('auth-codes-section').textContent = [item.course_code, item.section_number + ' 班', item.term + ' 學期'].join(' · ');
+        byId('auth-code-rows').replaceChildren();
+        byId('auth-code-table').hidden = true;
+        byId('issue-auth-codes').disabled = true;
+        feedback('auth-code-status', '載入授權碼中…');
+        const current = () => !leaving && sequence === codeRequest;
+        const success = issued ? '已產生 ' + issued + ' 組授權碼。' : '';
+        try {
+            const codes = await request('GET', authCodesUrl(item));
+            if (!current()) return;
+            const timestamp = value => value ? new Date(value).toLocaleString('zh-TW') : '—';
+            const rows = codes.map(code => {
+                const row = document.createElement('tr');
+                const used = Boolean(code.used_at);
+                fillCells(row, [
+                    code.code, timestamp(code.issued_at), code.issued_by || '—',
+                    used ? '已使用' : '未使用',
+                    [code.student_number, code.student_name].filter(Boolean).join(' ') || '—',
+                    timestamp(code.used_at)
+                ]);
+                const actions = row.insertCell();
+                if (used) actions.textContent = '—';
+                else actions.append(button('複製', async () => {
+                    if (!current()) return;
+                    try {
+                        await navigator.clipboard.writeText(code.code);
+                        if (current()) feedback('auth-code-status', '已複製授權碼。', 'success');
+                    } catch {
+                        if (current()) feedback('auth-code-status', '無法使用剪貼簿，請選取授權碼後手動複製。', 'danger');
+                    }
+                }));
+                return row;
+            });
+            byId('auth-code-rows').replaceChildren(...rows);
+            byId('auth-code-table').hidden = !rows.length;
+            feedback('auth-code-status', success || (rows.length ? '' : '這個班級目前沒有授權碼。'), success ? 'success' : 'muted');
+        } catch (error) {
+            if (current()) feedback('auth-code-status', success + '無法載入授權碼。' + error.message, 'danger');
+        } finally {
+            if (current()) byId('issue-auth-codes').disabled = issuingSections.has(item.section_id);
+        }
+    }
+
+    byId('auth-code-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        const item = section;
+        if (leaving || !item || byId('issue-auth-codes').disabled || issuingSections.has(item.section_id)) return;
+        const count = Number(byId('auth-code-count').value);
+        if (!Number.isInteger(count) || count < 1 || count > 10) {
+            feedback('auth-code-status', '每次可產生 1 到 10 組授權碼。', 'danger');
+            return;
+        }
+        issuingSections.add(item.section_id);
+        byId('issue-auth-codes').disabled = true;
+        feedback('auth-code-status', '正在產生授權碼…');
+        try {
+            const codes = await request('POST', authCodesUrl(item), { count });
+            if (!leaving && section === item) await loadAuthCodes(item, codes.length);
+        } catch (error) {
+            if (!leaving && section === item) {
+                feedback('auth-code-status', '無法產生授權碼。' + error.message, 'danger');
+            }
+        } finally {
+            issuingSections.delete(item.section_id);
+            if (!leaving && section === item) byId('issue-auth-codes').disabled = false;
+        }
+    });
 
     function editGrade(student) {
         gradeEdit = { section, student };
@@ -188,7 +266,6 @@
     byId('next-page').addEventListener('click', () => { page++; renderRoster(); });
 
     let pending;
-    let leaving = false;
     const logoutChannel = typeof BroadcastChannel === 'function'
         ? new BroadcastChannel('instructor-logout') : null;
     function showAgent(open) {
@@ -210,8 +287,12 @@
         byId('agent-preview').hidden = true;
         byId('agent-preview-text').textContent = '';
     }
-    function clearChat() {
+    function clearInstructorSession() {
         leaving = true;
+        byId('auth-code-rows').replaceChildren();
+        byId('authorization-codes').hidden = true;
+        byId('auth-codes-section').textContent = '';
+        feedback('auth-code-status', '');
         clearPreview();
         byId('agent-input').value = '';
         byId('agent-messages').replaceChildren();
@@ -221,13 +302,13 @@
     byId('agent-open').addEventListener('click', () => showAgent(true));
     byId('agent-close').addEventListener('click', () => showAgent(false));
     byId('logout').addEventListener('click', () => {
-        clearChat();
+        clearInstructorSession();
         logoutChannel?.postMessage('logout');
     });
     logoutChannel?.addEventListener('message', event => {
-        if (event.data === 'logout') clearChat();
+        if (event.data === 'logout') clearInstructorSession();
     });
-    window.addEventListener('pagehide', clearChat);
+    window.addEventListener('pagehide', clearInstructorSession);
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 
     byId('agent-form').addEventListener('submit', async event => {

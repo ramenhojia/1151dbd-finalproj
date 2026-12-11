@@ -72,6 +72,24 @@
                 </div>
             </div>
         </section>
+        <section id="authorization-codes" aria-labelledby="auth-codes-heading" hidden>
+            <h2 id="auth-codes-heading" class="ntust-pill">授權碼管理</h2>
+            <p id="auth-codes-section"></p>
+            <form id="auth-code-form" class="roster-tools">
+                <label for="auth-code-count">發放組數（1–10）
+                    <input id="auth-code-count" class="form-control" type="number" min="1" max="10" step="1" value="1" required>
+                </label>
+                <button id="issue-auth-codes" class="btn btn-success" type="submit">產生授權碼</button>
+            </form>
+            <p class="text-muted">每組限使用一次，每班最多保留 50 組未使用的授權碼。</p>
+            <p id="auth-code-status" role="status"></p>
+            <div class="table-responsive" id="auth-code-table" hidden>
+                <table class="table-ntust">
+                    <thead><tr><th scope="col">授權碼</th><th scope="col">發放時間</th><th scope="col">發放教師</th><th scope="col">狀態</th><th scope="col">使用學生</th><th scope="col">使用時間</th><th scope="col">操作</th></tr></thead>
+                    <tbody id="auth-code-rows"></tbody>
+                </table>
+            </div>
+        </section>
     </main>
 
     <div class="modal fade" id="grade-modal" tabindex="-1" role="dialog" aria-labelledby="grade-title">
