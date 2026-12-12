@@ -33,11 +33,13 @@ finalproj/
 │   ├── outbox.py             寄出 email_outbox 裡待寄的信（加選確認信）
 │   ├── auth_service.py       登入驗證、登入者資料
 │   ├── student_service.py    學生功能：加退選、初選志願、抽籤、必修預選、待選清單、選課清單
-│   ├── instructor_service.py 老師功能：開課清單、修課名單、打成績
+│   ├── instructor_service.py 老師功能：開課清單、修課名單、打成績、授權碼
+│   ├── instructor_web.py     老師登入狀態（存在伺服器記憶體）、成績匯出 Excel
+│   ├── instructor_agent_routes.py 老師 agent API（/instructor-agent/...）
 │   └── service_contracts.py  共用型別：Principal、Result、錯誤碼、CourseService 介面
 ├── agent/                    LangGraph agent：student_*（A，查詢、加退選）、instructor_*（B，查詢、打成績）
 ├── frontend/                 網頁（HTML + jQuery，透過 API 讀寫資料庫）
-│   └── static/js/            api.js（呼叫 API 共用）、nav.js（導覽列）、chat.js（聊天泡泡）、demo.js（demo 課程表）
+│   └── static/js/            api.js（呼叫 API 共用）、nav.js（導覽列）、chat.js（學生聊天泡泡）、demo.js（demo 課程表）、instructor.js（老師頁面＋教師助理）
 ├── tests/                    unittest 測試
 └── docs/                     介面文件
 ```
@@ -166,6 +168,7 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 
 - 學生頁使用 `/chat` 和 `/chat/confirm`。教師頁使用 `/instructor-agent/...`；既有 `/chat` 教師唯讀查詢仍會使用同一個教師 Agent。
 - 教師 session 與待確認成績保存在程序記憶體。整合測試請使用單一 Uvicorn worker。
+- 所以**伺服器重開，老師就要重新登入**（`--reload` 每次存檔都會重開）；demo 老師頁面時不要同時改程式。學生不受影響。
 - 學生 agent 的工具（`agent/student_tools.py`）：`search_courses`（課碼或課名，最多 20 班）、`list_available_courses`（我能選的課，分成可選／額滿／衝堂／超過學分，最多 20 班）、`list_my_courses`（我的選課、總學分）、`get_my_phase`（目前階段）、`request_add_course`、`request_drop_course`（加退選預覽）。
 - `list_available_courses` 和加退選預覽的結果直接當回答（`return_direct`），不讓模型轉述：測試時 3B 模型會把額滿的課列成可選、甚至自己編課。
 - 登入者由伺服器從 session 帶入工具，LLM 沒辦法指定是哪個學生。
@@ -202,6 +205,8 @@ POST 的 body 可以給 `section_id` 或 `code`（課碼）擇一。身分一律
 
 ```bash
 python -m unittest tests.test_instructor_grade_adapter tests.test_instructor_grade_workflow tests.test_instructor_interface
+# 老師網頁、授權碼、學生＋老師整合（都用 mock，不碰資料庫）
+python -m unittest tests.test_instructor_web tests.test_instructor_auth_codes tests.test_student_instructor_integration
 ```
 
 `tests/test_instructor_tools.py` 需要資料庫裡已有資料（1151 學期 section 1 有指派老師、另一位老師、一位學生），要等 `seed.py` 完成後才能跑。

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>選課系統功能報告（學生端 A）</title>
-<meta name="claude:search" content="大學選課系統期末專案的功能報告：進度清單、使用流程、選課規則表、demo 劇本，以及後端、資料庫、前端每個檔案的函式說明。白底卡片搭配橘色重點與可摺疊的檔案區塊，方便在手機上分段閱讀。類似專案進度報告或程式碼導覽。">
+<title>選課系統功能報告</title>
+<meta name="claude:search" content="大學選課系統期末專案的功能報告：驗收清單、進度、學生與老師的使用流程、選課規則表、demo 劇本，以及後端、AI agent、Gmail 確認信、資料庫、前端每個檔案的函式說明。白底卡片搭配橘色重點與可摺疊的檔案區塊，方便在手機上分段閱讀。類似專案進度報告或程式碼導覽。">
 <style>
   :root {
     --bg: #fafaf7; --card: #fff; --ink: #222; --muted: #6b6b6b; --line: #e4e2dc;
@@ -63,7 +63,7 @@
   td.c, th.c { text-align: center; }
   td code { overflow-wrap: anywhere; }
   .scroll { overflow-x: auto; }
-  @media (max-width: 600px) { body { font-size: 16px; } table { font-size: 14px; } th, td { padding: 5px 6px; } .wrap { padding: 16px 12px 60px; } }
+  @media (max-width: 600px) { body { font-size: 16px; } table { font-size: 14px; } th, td { padding: 5px 6px; } .wrap { padding: 16px 12px 60px; } nav.toc { margin: 0 -12px 8px; padding-left: 12px; padding-right: 12px; } }
 
   /* 摺疊 */
   details { background: #fff; border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; }
@@ -78,24 +78,25 @@
   .note { color: var(--muted); font-size: 15px; }
   .key { background: #fffbea; border: 1px solid #f3e3a0; border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
 </style>
-</head>
 <body>
 <div class="wrap">
 
 <h1>選課系統：功能報告</h1>
-<p class="sub">學生端（A）視角 · 更新：2026-12-10 · 分支 <code>student-end</code></p>
+<p class="sub">更新：2026-12-13 · 已合併 B 的整合分支（老師網頁 <code>instructor.html</code>、Excel、教師助理）· 今天截止</p>
 
 <nav class="toc">
   <a href="#tldr">30 秒看懂</a>
+  <a href="#check">驗收清單</a>
   <a href="#progress">進度</a>
   <a href="#flow">使用流程</a>
   <a href="#rules">選課規則</a>
   <a href="#demo">Demo 劇本</a>
   <a href="#map">檔案地圖</a>
   <a href="#backend">後端</a>
+  <a href="#agent">Agent</a>
+  <a href="#mail">Gmail</a>
   <a href="#database">資料庫</a>
   <a href="#frontend">前端</a>
-  <a href="#agent">Agent（B）</a>
   <a href="#next">下一步</a>
 </nav>
 
@@ -103,40 +104,60 @@
 <h2 id="tldr">⏱️ 30 秒看懂</h2>
 <div class="card tldr">
   <ul>
-    <li><b>能用的：</b>登入 → 初選登記志願 → 抽籤 → 加退選 → 授權碼加選 → 選課清單／功課表／列印。</li>
-    <li><b>全部接資料庫：</b>網頁 → FastAPI（<code>app.py</code>）→ service（規則）→ PostgreSQL。</li>
-    <li><b>還沒做：</b>學生 agent、聊天泡泡 <code>/chat</code>、Gmail 真的寄信（B）、老師網頁、Calendar。</li>
-    <li><b>啟動：</b><code>uvicorn backend.app:app --reload</code> → 開 <code>http://127.0.0.1:8000/</code>，密碼都是 <code>1234</code>。</li>
+    <li><b>學生：</b>登入 → 初選登記 → 抽籤 → 加退選／授權碼 → 選課清單（郵寄）；也可以在右下角 <b>AI 泡泡</b>用英文加退選（先預覽，按確認才執行）。</li>
+    <li><b>老師：</b>登入後自動到 <code>instructor.html</code> → 搜尋名單、改成績（先確認）、匯出 Excel、發授權碼；右下角<b>教師助理</b>可以用英文查詢、改成績（先預覽再確認）。</li>
+    <li><b>確認信：</b>加選、退選成功都會用 Gmail 寄信（outbox，交易 commit 後才寄）。</li>
+    <li><b>架構：</b>網頁和 agent 都只呼叫 service，<b>規則只寫在 service 一個地方</b>；身分一律從 session 拿。</li>
+    <li><b>啟動：</b><code>ollama serve</code> ＋ <code>uvicorn backend.app:app --reload</code> → <code>http://127.0.0.1:8000/</code>，密碼都是 <code>1234</code>。</li>
   </ul>
 </div>
 <div class="grid">
-  <div class="card stat"><b>6</b>個網頁</div>
-  <div class="card stat"><b>20</b>個 API</div>
-  <div class="card stat"><b>8</b>條選課規則</div>
-  <div class="card stat"><b>3</b>位 demo 學生</div>
+  <div class="card stat"><b>7</b>個網頁</div>
+  <div class="card stat"><b>28</b>個 API</div>
+  <div class="card stat"><b>6</b>個學生 agent 工具</div>
+  <div class="card stat"><b>4＋3</b>位 demo 學生＋老師</div>
+</div>
+
+<!-- ============ 驗收清單 ============ -->
+<h2 id="check">🎯 驗收清單（分工計畫第 6 節）</h2>
+<div class="card">
+  <ul class="check">
+    <li><span class="tag ok">✔</span> 學生用英文自然語言加選、退選成功 <span class="note">— <code>Add CS3026701</code> → 按 Confirm</span></li>
+    <li><span class="tag ok">✔</span> 學生用網頁加選、退選成功</li>
+    <li><span class="tag ok">✔</span> 加選完成後收到 Gmail 確認信 <span class="note">— 退選也會寄</span></li>
+    <li><span class="tag ok">✔</span> 衝堂的課在 Agent 和 Web 都會被擋下 <span class="note">— 同一個 <code>_check_conflict</code></span></li>
+    <li><span class="tag ok">✔</span> 超過 18 學分在 Agent 和 Web 都會被擋下 <span class="note">— 同一個 <code>_check_credits</code></span></li>
+    <li><span class="tag ok">✔</span> 老師能查詢修課學生名單 <span class="note">— 網頁＋老師 agent</span></li>
+    <li><span class="tag ok">✔</span> 老師能新增與修改學生成績 <span class="note">— 老師網頁（確認視窗）＋教師助理（預覽 → 確認）</span></li>
+    <li><span class="tag ok">✔</span> 學生無法使用老師功能；老師無法操作別人的課 <span class="note">— 頁面導回、API 回 403</span></li>
+    <li><span class="tag ok">✔</span> 用 Agent 加選、再用 Web 查看／退選，資料一致 <span class="note">— 同一個資料庫，泡泡加選後頁面自動重讀</span></li>
+    <li><span class="tag todo">要練習</span> 兩人都能各自 demo 並說明整個系統 <span class="note">— 用這份報告＋下面的 Demo 劇本</span></li>
+  </ul>
 </div>
 
 <!-- ============ 進度 ============ -->
 <h2 id="progress">✅ 進度</h2>
 <div class="card">
   <ul class="check">
-    <li><span class="tag ok">完成</span> 資料庫結構 <code>schema.sql</code>、課程資料匯入 <code>seed.py</code></li>
-    <li><span class="tag ok">完成</span> 登入（session cookie）、登入頁測試帳號選單</li>
-    <li><span class="tag ok">完成</span> 初選：輸入課碼登記志願、調整志願序、取消</li>
-    <li><span class="tag ok">完成</span> 切換階段：抽籤（90%）、只能往前、重置我的選課</li>
-    <li><span class="tag ok">完成</span> 必修預選（seed 和重置時自動選）</li>
-    <li><span class="tag ok">完成</span> 加退選：加選、退選、待選清單（未中選／退選的課放回來）</li>
-    <li><span class="tag ok">完成</span> 授權碼加選（8 組 demo 授權碼）</li>
-    <li><span class="tag ok">完成</span> 選課清單、功課表、列印</li>
-    <li><span class="tag ok">完成</span> Demo 課程表（人滿、衝堂、不符合班級、超過 18 學分）</li>
-    <li><span class="tag todo">空殼</span> 郵寄選課清單：按鈕和 API 有了，<b>還不會真的寄</b>（等 B 接 Gmail）</li>
-    <li><span class="tag no">未做</span> 學生 agent tools、聊天泡泡 <code>/chat</code></li>
-    <li><span class="tag no">未做</span> 加選確認信（outbox）、老師網頁、Google Calendar</li>
+    <li><span class="tag ok">完成</span> 資料庫 <code>schema.sql</code>、課程匯入 <code>seed.py</code>、登入（session）</li>
+    <li><span class="tag ok">完成</span> 初選登記、志願序、抽籤（90%）、重置我的選課、必修預選</li>
+    <li><span class="tag ok">完成</span> 加退選、待選清單、授權碼加選</li>
+    <li><span class="tag ok">完成</span> 選課清單：已選上＋<b>初選登記（待抽籤）</b>、功課表、列印、<b>郵寄</b></li>
+    <li><span class="tag ok">完成</span> 加選／退選確認信（outbox → Gmail）</li>
+    <li><span class="tag ok">完成</span> 學生 agent＋聊天泡泡：查課、我能選的課、我的課、<b>加退選（按確認才執行、一次一門）</b></li>
+    <li><span class="tag ok">完成</span> 老師網頁 <code>instructor.html</code>（B）：授課班級、名單搜尋／分頁、改成績確認、<b>匯出 Excel</b>、<b>發授權碼</b></li>
+    <li><span class="tag ok">完成</span> 教師助理（B）：英文查詢、改成績先預覽再確認</li>
+    <li><span class="tag ok">完成</span> 登入後依身分導向；學生／老師頁面互相擋</li>
+    <li><span class="tag ok">完成</span> 修正：「加退選才開放外系」的課，初選只開放本系（<code>add_drop_only</code>）</li>
+    <li><span class="tag ok">完成</span> Demo：4 位學生（三個系、一到四年級、甲乙班）＋3 位老師，授權碼 9 門課</li>
+    <li><span class="tag ok">完成</span> 整合測試：身分導向、老師兩個查詢入口、學生 agent 確認後寄信（16 個 mock 測試全過）</li>
+    <li><span class="tag no">未做</span> <code>service_contract.md</code> 更新</li>
   </ul>
 </div>
 
 <!-- ============ 使用流程 ============ -->
-<h2 id="flow">🧭 使用流程（學生）</h2>
+<h2 id="flow">🧭 使用流程</h2>
+<h3>學生</h3>
 <div class="flow">
   <div class="step">① 登入<small>login.html</small></div><span class="arrow">→</span>
   <div class="step">② 初選登記<small>first_round.html</small></div><span class="arrow">→</span>
@@ -145,7 +166,16 @@
   <div class="step">⑤ 授權碼<small>auth_code.html</small></div><span class="arrow">→</span>
   <div class="step">⑥ 選課清單<small>course_list.html</small></div>
 </div>
-<div class="key">💡 每位學生的階段是<b>各自</b>切換的，不影響別人。想重來：右上角「↺ 重置我的選課」。</div>
+<h3>老師</h3>
+<div class="flow">
+  <div class="step">① 登入<small>自動到 instructor.html</small></div><span class="arrow">→</span>
+  <div class="step">② 選班級<small>名單可搜尋、分頁</small></div><span class="arrow">→</span>
+  <div class="step">③ 改成績<small>跳出視窗確認才送出</small></div><span class="arrow">→</span>
+  <div class="step">④ 匯出 Excel<small>grades.xlsx</small></div><span class="arrow">→</span>
+  <div class="step">⑤ 發授權碼<small>一次 1–10 組，可複製</small></div>
+</div>
+<div class="key">⚠️ 老師的登入狀態存在伺服器記憶體：<b>伺服器重開（<code>--reload</code> 存檔也算）老師就要重新登入</b>。demo 老師頁面時不要同時改程式。</div>
+<div class="key">💡 每位學生的階段是<b>各自</b>切換的，不影響別人。想重來：右上角「↺ 重置我的選課」（也會還回自己用過的授權碼）。</div>
 
 <!-- ============ 規則 ============ -->
 <h2 id="rules">📏 選課規則速查</h2>
@@ -153,238 +183,317 @@
   <tr><th>規則</th><th class="c">初選登記</th><th class="c">抽籤</th><th class="c">一般加選</th><th class="c">授權碼加選</th></tr>
   <tr><td>階段對不對</td><td class="c">✔</td><td class="c">—</td><td class="c">✔</td><td class="c">✔</td></tr>
   <tr><td>不開放電腦選課／限本系生</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td><td class="c"><span class="tag todo">略過</span></td></tr>
-  <tr><td>可選班級（系、年級、班、學號）</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td><td class="c"><span class="tag todo">略過</span></td></tr>
+  <tr><td>可選班級（系、年級、班、學號）</td><td class="c">✔*</td><td class="c">✔*</td><td class="c">✔</td><td class="c"><span class="tag todo">略過</span></td></tr>
   <tr><td>人數上限</td><td class="c">—</td><td class="c"><span class="tag todo">不看（demo）</span></td><td class="c">✔</td><td class="c"><span class="tag todo">略過</span></td></tr>
   <tr><td>衝堂</td><td class="c">—</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td></tr>
   <tr><td>18 學分上限</td><td class="c">—</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td></tr>
   <tr><td>同一門課只能一班／不能重複</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td><td class="c">✔</td></tr>
   <tr><td>志願最多 20 個</td><td class="c">✔</td><td class="c">—</td><td class="c">—</td><td class="c">—</td></tr>
 </table></div>
-<p class="note">依業師建議，<b>沒有</b>「一次列出全部課程」的功能；網頁只能輸入課碼，agent 用的查詢最多回 20 班。</p>
+<ul class="note">
+  <li>Agent 加退選跑的是<b>同一套規則</b>：預覽時把加選「試跑」一次再 rollback，按確認時再真的跑一次。</li>
+  <li>* 備註「加退選開放外系／全校大三、大四」的 4 門課（軟物質科學、電子材料、陶瓷材料、半導體元件）：初選只開放本系。</li>
+  <li>依業師建議，<b>沒有</b>「一次列出全部課程」的功能；網頁只能輸入課碼，agent 查詢最多 20 班。</li>
+</ul>
 
 <!-- ============ Demo ============ -->
 <h2 id="demo">🎬 Demo 劇本</h2>
-<p>這 3 位登入後，初選和加退選頁最下面會出現「Demo 課程」表，點課碼就會帶入。</p>
+<p>登入頁的選單只放這 4 位學生和 3 位老師。學生的初選、加退選頁最下面有「Demo 課程」表，點課碼就會帶入。</p>
 <div class="grid">
   <div class="card">
-    <b>資工二甲01</b> <code>B11415001</code><br>
-    <span class="tag ok">可加選</span> 電腦圖學導論<br>
-    <span class="tag no">人滿</span> Python程式設計<br>
-    <span class="tag no">衝堂</span> 視窗程式設計<br>
-    <span class="tag no">不符合班級</span> 密碼學導論
+    <b>電子一甲03</b> <code>B11502003</code><br>
+    <span class="tag ok">可加選</span> 基礎電子電路實習、物理(上) 006<br>
+    <span class="tag no">人滿</span> 物理(上) 010<br>
+    <span class="tag no">同課一班</span> 物理(上) 008<br>
+    <span class="tag no">不符合班級</span> Python<br>
+    <span class="tag todo">授權碼</span> 軟物質科學→衝堂、有機化學(一)→成功
+  </div>
+  <div class="card">
+    <b>資工二乙02</b> <code>B11415102</code><br>
+    <span class="tag ok">可加選</span> 電腦圖學導論、視窗程式設計<br>
+    <span class="tag no">人滿</span> Python<br>
+    <span class="tag no">乙班不能選甲班</span> 資料結構 301<br>
+    <span class="tag no">限本系</span> 計算機組織<br>
+    <span class="tag todo">授權碼</span> 陶瓷材料→衝堂、計算機組織→成功
+  </div>
+  <div class="card">
+    <b>材料三甲12</b> <code>B11304012</code><br>
+    <span class="tag ok">可加選</span> 軟物質科學、電子材料<br>
+    <span class="tag no">人滿</span> 醫療器材概論<br>
+    <span class="tag no">初選衝堂</span> 醫療器材概論 ↔ 陶瓷材料（抽籤後志願在後的未中選）<br>
+    <span class="tag no">不開放</span> 校外實習<br>
+    <span class="tag todo">授權碼</span> 資訊工程導論→衝堂、計算機演算法導論→成功
   </div>
   <div class="card">
     <b>資工四甲03</b> <code>B11215003</code><br>
     <span class="tag ok">可加選 ×5</span> 加到 16 學分<br>
     <span class="tag no">超過 18 學分</span> 陶瓷材料<br>
     <span class="tag no">衝堂</span> 密碼學導論<br>
-    <span class="tag no">人滿</span> 遊戲企劃與設計原理
-  </div>
-  <div class="card">
-    <b>電子三甲01</b> <code>B11302001</code><br>
-    <span class="tag ok">可加選</span> 半導體元件<br>
-    <span class="tag no">衝堂</span> 計算機演算法導論<br>
-    <span class="tag no">人滿</span> 纖維光學導論<br>
-    <span class="tag no">不開放</span> 電子實務專題(下)
+    <span class="tag no">初選不開放外系</span> 軟物質科學、半導體元件<br>
+    <span class="tag todo">授權碼</span> 校外實習 6 學分
   </div>
 </div>
-<p class="note">人滿的 3 班是 <code>seed.py</code> 用 15 位「填充學生」選滿的（學號座號 91 起，不在登入選單）。</p>
+<div class="grid">
+  <div class="card">
+    <b>老師</b><br>
+    <code>teacher2</code> 吳添勝：Python（5 人）<br>
+    <code>teacher15</code> 葉秉慧：物理(上) 010（7 人）<br>
+    <code>teacher35</code> 徐秀蘭：醫療器材概論（7 人）<br>
+    <span class="note">教師助理例句：<code>Show my courses for this term.</code></span>
+  </div>
+  <div class="card">
+    <b>AI 泡泡例句（英文）</b><br>
+    <code>What course can I take?</code><br>
+    <code>Add CS3026701</code> → Confirm add<br>
+    <code>Drop data structures</code><br>
+    <code>Add ET3502701 with code B5N1R7TE</code><br>
+    <code>Is CS1012701 full?</code>
+  </div>
+</div>
+<div class="key">🔁 授權碼每組只能用一次。demo 前用過的話：登入那位學生 →「重置我的選課」就會還回來。</div>
 
 <!-- ============ 檔案地圖 ============ -->
 <h2 id="map">🗺️ 檔案地圖</h2>
 <pre><code>finalproj/
 ├── backend/
-│   ├── app.py                <span style="color:#90caf9">A</span>  FastAPI：網址 → 呼叫 service（不放規則）
-│   ├── student_service.py    <span style="color:#90caf9">A</span>  學生所有規則（加退選、志願、抽籤…）
-│   ├── auth_service.py       <span style="color:#90caf9">A</span>  登入、我的資料
-│   ├── service_contracts.py  <span style="color:#ce93d8">B</span>+<span style="color:#90caf9">A</span> 共用型別 Principal、Result、錯誤碼
-│   └── instructor_service.py <span style="color:#ce93d8">B</span>  老師：開課清單、修課名單、打成績
+│   ├── app.py                   <span style="color:#90caf9">A</span>  FastAPI：網址 → 呼叫 service（不放規則）
+│   ├── student_service.py       <span style="color:#90caf9">A</span>  學生所有規則（加退選、志願、抽籤、試跑…）
+│   ├── outbox.py                <span style="color:#90caf9">A</span>  確認信：commit 後從 email_outbox 寄出
+│   ├── auth_service.py          <span style="color:#90caf9">A</span>  登入、我的資料
+│   ├── service_contracts.py     <span style="color:#ce93d8">B</span>+<span style="color:#90caf9">A</span> 共用型別 Principal、Result、錯誤碼
+│   ├── instructor_service.py    <span style="color:#ce93d8">B</span>+<span style="color:#90caf9">A</span> 老師：開課、名單、成績、授權碼
+│   ├── instructor_web.py        <span style="color:#ce93d8">B</span>  老師登入狀態、匯出 Excel
+│   └── instructor_agent_routes.py <span style="color:#ce93d8">B</span> 老師 agent API
+├── agent/
+│   ├── student_tools/graph/interface.py   <span style="color:#90caf9">A</span>  學生 agent
+│   └── instructor_*.py                    <span style="color:#ce93d8">B</span>  老師 agent
+├── gmail/                       <span style="color:#ce93d8">B</span>  Gmail OAuth、寄信
 ├── database/
-│   ├── schema.sql            資料表、is_eligible()
-│   ├── seed.py               <span style="color:#90caf9">A</span>  xlsx → 資料庫、測試帳號、授權碼、填充學生
-│   └── db_connection.py      <span style="color:#ce93d8">B</span>  讀 .env 連資料庫
+│   ├── schema.sql               資料表、is_eligible()
+│   ├── seed.py                  <span style="color:#90caf9">A</span>  xlsx → 資料庫、測試帳號、授權碼、填充學生
+│   └── db_connection.py         <span style="color:#ce93d8">B</span>  讀 .env 連資料庫
 ├── frontend/
-│   ├── *.html                <span style="color:#90caf9">A</span>  6 個網頁
-│   └── static/js/            <span style="color:#90caf9">A</span>  api.js、nav.js、demo.js
-├── agent/                    <span style="color:#ce93d8">B</span>  老師端 LangGraph agent
-├── tests/                    <span style="color:#ce93d8">B</span>  老師端 unit tests
-└── docs/                     說明文件（含這份報告）</code></pre>
-<div class="key">🔑 <b>架構重點：</b>網頁和 agent 都只呼叫 service；<b>規則只寫在 service 一個地方</b>。身分一律從 session 拿，不從網址或 LLM 拿。</div>
+│   ├── *.html                   <span style="color:#90caf9">A</span>  學生 6 頁＋login；<span style="color:#ce93d8">B</span> instructor.html
+│   └── static/js/               <span style="color:#90caf9">A</span>  api.js、nav.js、demo.js、chat.js；<span style="color:#ce93d8">B</span> instructor.js
+├── tests/                       <span style="color:#ce93d8">B</span>  老師端、Gmail、老師網頁、學生＋老師整合測試
+└── docs/                        說明文件（含這份報告）</code></pre>
+<div class="key">🔑 <b>安全重點：</b>LLM 碰不到身分（從 session 帶入工具），也碰不到真正的寫入（學生按確認才執行）；課碼、授權碼只採用學生自己打的。</div>
 
 <!-- ============ 後端 ============ -->
-<h2 id="backend">⚙️ 後端 <span class="tag A">A</span></h2>
+<h2 id="backend">⚙️ 後端</h2>
 <p class="note">點標題展開。每個 service 函式第一個參數都是 <code>principal</code>（登入者），回傳 <code>Result(ok, code, message, data)</code>。</p>
 
 <details open>
-  <summary><code>backend/app.py</code><span class="hint">網址對應表，348 行</span></summary>
+  <summary><code>backend/app.py</code> <span class="tag A">A</span><span class="hint">網址對應表，485 行</span></summary>
   <div class="body">
     <div class="section-title">① 設定</div>
     <table class="fn">
-      <tr><td><code>TERM</code>、<code>PAGES</code></td><td>目前學期（.env 的 <code>CURRENT_TERM</code>）；需要登入的網頁清單</td></tr>
-      <tr><td><code>HTTP_STATUS</code></td><td>錯誤碼 → HTTP 狀態碼（例：<code>section_full</code> → 409）</td></tr>
-      <tr><td><code>SessionMiddleware</code></td><td>登入 cookie，8 小時，用 <code>SESSION_SECRET</code> 簽章</td></tr>
+      <tr><td><code>TERM</code></td><td>目前學期（.env 的 <code>CURRENT_TERM</code>）</td></tr>
+      <tr><td><code>STUDENT_PAGES</code> / <code>HOME_PAGE</code></td><td>學生頁；登入後的首頁（學生 <code>index.html</code>、老師 <code>instructor.html</code>）</td></tr>
+      <tr><td><code>instructor_sessions</code> <span class="tag B">B</span></td><td>老師登入狀態（記憶體）；沒有就當作沒登入</td></tr>
+      <tr><td><code>HTTP_STATUS</code></td><td>錯誤碼 → HTTP 狀態碼（例：<code>section_full</code> → 409、<code>email_failed</code> → 502）</td></tr>
     </table>
     <div class="section-title">② 共用小工具</div>
     <table class="fn">
       <tr><td><code>respond(result)</code></td><td>把 <code>Result</code> 轉成 JSON 回應</td></tr>
-      <tr><td><code>NotLoggedIn</code> / <code>not_logged_in</code></td><td>沒登入 → 401</td></tr>
-      <tr><td><code>current_principal</code> / <code>require_user</code></td><td>從 session 取出登入者；沒登入就丟 <code>NotLoggedIn</code></td></tr>
-      <tr><td><code>resolve_section(principal, body)</code></td><td>body 給 <code>section_id</code> 或 <code>code</code>（課碼）都可以</td></tr>
+      <tr><td><code>current_principal</code> / <code>require_user</code></td><td>從 session 取出登入者；沒登入 → 401</td></tr>
+      <tr><td><code>resolve_section</code></td><td>body 給 <code>section_id</code> 或課碼都可以</td></tr>
     </table>
     <div class="section-title">③ 登入、頁面</div>
     <table class="fn">
-      <tr><td><code>GET /login</code>、<code>POST /login</code></td><td>登入頁（會清掉舊 session）；送出帳密，失敗導回 <code>?error=</code></td></tr>
-      <tr><td><code>GET /logout</code>、<code>GET /</code></td><td>登出；首頁導到 <code>index.html</code></td></tr>
-      <tr><td><code>GET /{page}</code>（最後一個）</td><td>送出網頁，沒登入導到登入頁</td></tr>
+      <tr><td><code>POST /login</code></td><td>登入成功 → 依身分導到自己的首頁</td></tr>
+      <tr><td><code>GET /instructor.html</code> <span class="tag B">B</span></td><td>老師頁；學生開 → 403</td></tr>
+      <tr><td><code>GET /teacher.html</code></td><td>舊網址，依身分導回首頁</td></tr>
+      <tr><td><code>GET /{page}</code>（最後一個）</td><td>沒登入 → 登入頁；老師開學生頁 → 導回教師首頁</td></tr>
     </table>
-    <div class="section-title">④ 我的資料、階段</div>
+    <div class="section-title">④ 學生 API</div>
     <table class="fn">
-      <tr><td><code>GET /me</code></td><td>姓名、學號、系所（導覽列用）</td></tr>
-      <tr><td><code>GET / PUT /phase</code></td><td>查階段；切到加退選（會抽籤）</td></tr>
-      <tr><td><code>POST /phase/reset</code></td><td>重置我的選課</td></tr>
+      <tr><td><code>GET / PUT /phase</code>、<code>POST /phase/reset</code></td><td>查階段；切到加退選（抽籤）；重置</td></tr>
+      <tr><td><code>GET /courses?q=</code></td><td>查課，最多 20 班</td></tr>
+      <tr><td><code>/enrollments</code>（GET／POST／DELETE）</td><td>已選；加選（可帶授權碼）；退選 → 成功後背景寄確認信</td></tr>
+      <tr><td><code>/wishlist</code>、<code>/choices</code></td><td>待選清單；初選志願（上移／下移）</td></tr>
+      <tr><td><code>GET /course-table</code></td><td>已選上＋初選登記（待抽籤）＋總學分＋節次</td></tr>
+      <tr><td><code>POST /course-table/email</code></td><td>用 Gmail 寄選課清單給自己</td></tr>
     </table>
-    <div class="section-title">⑤ 學生 API</div>
+    <div class="section-title">⑤ 老師 API</div>
     <table class="fn">
-      <tr><td><code>GET /courses?q=</code></td><td>關鍵字查課，最多 20 班（agent 用）</td></tr>
-      <tr><td><code>GET / POST / DELETE /enrollments</code></td><td>已選課程；加選（可帶 <code>auth_code</code>）；退選</td></tr>
-      <tr><td><code>GET / POST / DELETE /wishlist</code></td><td>待選清單</td></tr>
-      <tr><td><code>GET / POST / DELETE /choices</code>、<code>POST /choices/{id}/move</code></td><td>初選志願；上移／下移</td></tr>
-      <tr><td><code>GET /course-table</code></td><td>選課清單＋總學分＋節次時間（功課表）</td></tr>
-      <tr><td><code>POST /course-table/email</code> <span class="tag todo">空殼</span></td><td>郵寄選課清單；<code>TODO(B)</code> 接 Gmail</td></tr>
-    </table>
-    <div class="section-title">⑥ 老師 API（呼叫 B 的 service）</div>
-    <table class="fn">
-      <tr><td><code>GET /my-sections</code></td><td>我開的課</td></tr>
-      <tr><td><code>GET /sections/{id}/students</code></td><td>修課名單</td></tr>
+      <tr><td><code>GET /my-sections</code></td><td>我授課的班（含課碼、修課人數）</td></tr>
+      <tr><td><code>GET /sections/{id}/students</code></td><td>修課名單（含學號）</td></tr>
       <tr><td><code>PUT /sections/{id}/grades/{student_id}</code></td><td>打成績</td></tr>
+      <tr><td><code>GET / POST /sections/{id}/auth-codes</code></td><td>授權碼與使用情形；產生 1–10 組</td></tr>
+      <tr><td><code>GET /sections/{id}/grades.xlsx</code> <span class="tag B">B</span></td><td>匯出修課名單＋成績（Excel）</td></tr>
+      <tr><td><code>/instructor-agent/...</code> <span class="tag B">B</span></td><td>老師 agent：查詢、改成績（prepare → confirm，只能確認自己發起的）</td></tr>
+    </table>
+    <div class="section-title">⑥ 聊天泡泡</div>
+    <table class="fn">
+      <tr><td><code>POST /chat</code></td><td>學生 → 學生 agent；老師 → 老師 agent（查詢，和教師助理同一個）</td></tr>
+      <tr><td><code>POST /chat/confirm</code></td><td>學生按 Confirm／Cancel → 真的加退選 → 寄確認信</td></tr>
+      <tr><td><code>_student_agent()</code> / <code>instructor_agent</code></td><td>學生 agent 第一次用到才建立；老師 agent 啟動時建立、兩個入口共用</td></tr>
     </table>
   </div>
 </details>
 
 <details>
-  <summary><code>backend/student_service.py</code><span class="hint">學生所有規則，1428 行</span></summary>
+  <summary><code>backend/student_service.py</code> <span class="tag A">A</span><span class="hint">學生所有規則，1647 行</span></summary>
   <div class="body">
-    <div class="section-title">① 共用檢查</div>
+    <div class="section-title">① 查詢</div>
     <table class="fn">
-      <tr><td><code>_Reject</code></td><td>規則不通過時丟的例外（帶錯誤碼）</td></tr>
-      <tr><td><code>_check_login</code> / <code>_check_student</code></td><td>有沒有登入、是不是學生</td></tr>
-      <tr><td><code>_valid_id</code> / <code>_valid_term</code></td><td>id、學期格式檢查</td></tr>
+      <tr><td><code>search_courses</code> / <code>find_section</code></td><td>關鍵字查課（最多 20 班）；課碼 → <code>section_id</code></td></tr>
+      <tr><td><code>list_my_courses</code> / <code>list_course_table</code></td><td>我已選上的課；選課清單（＋初選登記 <code>_registered_choices</code>）</td></tr>
+      <tr><td><code>list_available_courses</code></td><td>agent 用：我能選的課，分成可選／人滿／衝堂／超過學分</td></tr>
     </table>
-    <div class="section-title">② 查詢</div>
+    <div class="section-title">② 加選（<code>add_course</code> → <code>_add_course</code>）</div>
     <table class="fn">
-      <tr><td><code>search_courses</code></td><td>關鍵字查課（課碼、中英文課名），最多 20 班</td></tr>
-      <tr><td><code>_group_sections</code></td><td>把多列（多位老師、多個時段）合成一班</td></tr>
-      <tr><td><code>find_section</code></td><td>課碼 → <code>section_id</code></td></tr>
-      <tr><td><code>list_my_courses</code></td><td>我已選上的課</td></tr>
-    </table>
-    <div class="section-title">③ 加選（<code>add_course</code> → <code>_add_course</code>）</div>
-    <table class="fn">
-      <tr><td><code>add_course</code></td><td>入口：開交易、遇到 deadlock 重試 3 次</td></tr>
-      <tr><td><code>_add_course</code></td><td>先鎖學生、再鎖課，依序跑下面的檢查，通過才寫入</td></tr>
-      <tr><td><code>_check_phase</code></td><td>要在加退選階段</td></tr>
-      <tr><td><code>_check_not_enrolled</code></td><td>沒選過這班、沒選過同一門課的其他班</td></tr>
-      <tr><td><code>_check_scope</code></td><td>不開放電腦選課、需授權碼、限本系生</td></tr>
-      <tr><td><code>_check_eligible</code></td><td>可選班級（呼叫資料庫的 <code>is_eligible()</code>）</td></tr>
-      <tr><td><code>_check_capacity</code></td><td>人數上限</td></tr>
-      <tr><td><code>_check_conflict</code></td><td>衝堂（同一天同一節）</td></tr>
-      <tr><td><code>_check_credits</code></td><td>18 學分上限</td></tr>
+      <tr><td><code>add_course</code></td><td>入口：開交易、deadlock 重試 3 次</td></tr>
+      <tr><td><code>_add_course</code></td><td>先鎖學生、再鎖課 → 依序檢查 → 寫入 → 排確認信</td></tr>
+      <tr><td><code>_check_phase</code> / <code>_check_not_enrolled</code></td><td>要在加退選；沒選過這班、同一門課的其他班</td></tr>
+      <tr><td><code>_check_scope</code> / <code>_check_eligible</code></td><td>不開放、需授權碼、限本系；可選班級（初選時傳 <code>first_round=True</code>）</td></tr>
+      <tr><td><code>_check_capacity</code> / <code>_check_conflict</code> / <code>_check_credits</code></td><td>人數上限；衝堂；18 學分</td></tr>
       <tr><td><code>_use_auth_code</code></td><td>檢查並用掉授權碼（略過範圍、班級、人數）</td></tr>
-      <tr><td><code>_enroll</code></td><td>寫入選課紀錄（退選過的再選回來會覆蓋）</td></tr>
+      <tr><td><code>_enroll</code></td><td>寫入（退選過的再選回來會覆蓋）</td></tr>
     </table>
-    <div class="section-title">④ 退選</div>
+    <div class="section-title">③ 退選</div>
     <table class="fn">
-      <tr><td><code>drop_course</code> / <code>_drop_course</code></td><td>鎖學生 → 改成 <code>dropped</code> → 放回待選清單</td></tr>
+      <tr><td><code>drop_course</code> / <code>_drop_course</code></td><td>改成 dropped → 放回待選清單 → 排確認信</td></tr>
     </table>
-    <div class="section-title">⑤ 階段、抽籤、必修預選</div>
+    <div class="section-title">④ 試跑（agent 預覽用）</div>
     <table class="fn">
-      <tr><td><code>get_phase</code></td><td>查目前階段（沒紀錄就是初選）</td></tr>
-      <tr><td><code>set_phase</code> / <code>_set_phase</code></td><td>只能往前；初選 → 加退選時抽籤</td></tr>
-      <tr><td><code>_run_lottery</code></td><td>依志願序，每門 90% 中籤，再跑範圍、班級、衝堂、學分；未中選放回待選</td></tr>
-      <tr><td><code>_set_choice_result</code></td><td>志願標成 中選／未中選</td></tr>
-      <tr><td><code>reset_phase</code> / <code>_reset_phase</code></td><td>刪本學期選課 → 志願改回待分發 → 還授權碼 → 重新必修預選 → 回初選</td></tr>
-      <tr><td><code>preenroll_required</code></td><td>本系必修且只有一班符合 → 自動選上（seed 也用）</td></tr>
-      <tr><td><code>_lock_student</code> / <code>_current_phase</code> / <code>_save_phase</code></td><td>小工具：鎖學生、讀階段、存階段</td></tr>
+      <tr><td><code>check_add_course</code> / <code>check_drop_course</code></td><td>跑和真的加退選一樣的程式，最後一定 rollback；回傳加退選後的總學分</td></tr>
     </table>
-    <div class="section-title">⑥ 網頁用的小工具</div>
+    <div class="section-title">⑤ 確認信</div>
     <table class="fn">
-      <tr><td><code>_course_details</code></td><td>一次查多班的完整資料（老師、節次、教室、人數…）</td></tr>
-      <tr><td><code>_blocked_reasons</code> / <code>_with_blocked</code></td><td>每班不能選的原因（已選、不開放、限本系、不符合班級）</td></tr>
+      <tr><td><code>_queue_course_email</code></td><td>和加退選<b>同一個交易</b>寫進 <code>email_outbox</code>（失敗就一起 rollback，不會寄錯）</td></tr>
+      <tr><td><code>_term_credits</code></td><td>信裡的目前總學分</td></tr>
+      <tr><td><code>build_course_table_email</code></td><td>郵寄選課清單的內容（含初選登記）</td></tr>
+    </table>
+    <div class="section-title">⑥ 階段、抽籤、必修預選</div>
+    <table class="fn">
+      <tr><td><code>get_phase</code> / <code>set_phase</code></td><td>查階段；只能往前，初選 → 加退選時抽籤</td></tr>
+      <tr><td><code>_run_lottery</code></td><td>依志願序，每門 90% 中籤，再跑規則；未中選放回待選</td></tr>
+      <tr><td><code>reset_phase</code></td><td>刪本學期選課 → 志願改回待分發 → 還授權碼 → 重新必修預選</td></tr>
+      <tr><td><code>preenroll_required</code></td><td>本系必修且只有一班符合 → 自動選上</td></tr>
+    </table>
+    <div class="section-title">⑦ 待選清單、初選志願</div>
+    <table class="fn">
+      <tr><td><code>list_wishlist</code> / <code>add_to_wishlist</code> / <code>remove_from_wishlist</code></td><td>待選（附不能選的原因，依目前階段判斷）</td></tr>
+      <tr><td><code>list_choices</code> / <code>add_choice</code> / <code>remove_choice</code> / <code>move_choice</code></td><td>志願：登記、取消（放回待選）、上下移</td></tr>
+    </table>
+    <div class="section-title">⑧ 小工具</div>
+    <table class="fn">
+      <tr><td><code>_course_details</code></td><td>一次查多班的完整資料</td></tr>
+      <tr><td><code>_blocked_reasons</code> / <code>_with_blocked</code></td><td>每班不能選的原因</td></tr>
       <tr><td><code>_read</code> / <code>_write</code></td><td>開連線執行；<code>_write</code> 會重試</td></tr>
-      <tr><td><code>_student_of</code> / <code>_section_info</code> / <code>_require_first_phase</code></td><td>查學生、查班級、確認在初選</td></tr>
-    </table>
-    <div class="section-title">⑦ 待選清單</div>
-    <table class="fn">
-      <tr><td><code>list_wishlist</code></td><td>列出待選（附不能選的原因）</td></tr>
-      <tr><td><code>add_to_wishlist</code> / <code>remove_from_wishlist</code></td><td>加入（不能選的擋掉）／移除</td></tr>
-    </table>
-    <div class="section-title">⑧ 初選志願</div>
-    <table class="fn">
-      <tr><td><code>list_choices</code></td><td>列出志願（含志願序、抽籤結果）</td></tr>
-      <tr><td><code>add_choice</code></td><td>檢查範圍、班級、重複、20 個上限 → 排在最後</td></tr>
-      <tr><td><code>remove_choice</code></td><td>取消 → 後面的往前補 → 放回待選清單</td></tr>
-      <tr><td><code>move_choice</code></td><td>和上／下一個志願交換</td></tr>
-    </table>
-    <div class="section-title">⑨ 選課清單、郵寄</div>
-    <table class="fn">
-      <tr><td><code>list_course_table</code></td><td>已選課程＋總學分＋節次時間</td></tr>
-      <tr><td><code>build_course_table_email</code></td><td>組好信件（收件人＝學生本人 email、主旨、內文）</td></tr>
     </table>
   </div>
 </details>
 
 <details>
-  <summary><code>backend/auth_service.py</code><span class="hint">登入，78 行</span></summary>
+  <summary><code>backend/outbox.py</code> <span class="tag A">A</span><span class="hint">確認信寄送，86 行</span></summary>
   <div class="body">
     <table class="fn">
-      <tr><td><code>authenticate(username, password)</code></td><td>帳號不分大小寫、比對雜湊密碼；帳號或密碼錯都回同一句話</td></tr>
-      <tr><td><code>get_profile(principal)</code></td><td>登入者的姓名、學號、系所（學生或老師）</td></tr>
+      <tr><td><code>send_pending()</code></td><td>加退選 API 回應後在背景執行：一封一個交易、<code>skip locked</code> 避免重複寄</td></tr>
+      <tr><td>失敗處理</td><td>沒授權（<code>missing_credentials</code> 等）→ 留著下次寄；其他錯誤 → 標 <code>failed</code></td></tr>
+      <tr><td><code>python -m backend.outbox</code></td><td>手動把沒寄出的寄出去</td></tr>
     </table>
   </div>
 </details>
 
 <details>
-  <summary><code>backend/service_contracts.py</code> <span class="tag B">B</span>+<span class="tag A">A</span><span class="hint">共用型別</span></summary>
+  <summary><code>backend/instructor_service.py</code> <span class="tag B">B</span>+<span class="tag A">A</span><span class="hint">老師功能，357 行</span></summary>
   <div class="body">
     <table class="fn">
-      <tr><td><code>Principal</code></td><td>登入者：<code>user_id</code>、<code>role</code></td></tr>
-      <tr><td><code>Result</code></td><td>所有 service 的回傳格式：<code>ok</code>、<code>code</code>、<code>message</code>、<code>data</code></td></tr>
-      <tr><td><code>ResultCode</code></td><td>錯誤碼清單（A 加了 <code>wrong_phase</code>、<code>not_eligible</code>、<code>already_in_list</code> 等）</td></tr>
-      <tr><td><code>CourseSection</code> / <code>CourseEnrollment</code></td><td>課程資料（A 加了 <code>section_code</code>、<code>title_en</code>、人數）</td></tr>
-      <tr><td><code>RosterStudent</code> / <code>MeetingSchedule</code> / <code>Registration</code></td><td>修課名單、上課時段、選課紀錄</td></tr>
+      <tr><td><code>list_my_sections</code> <span class="tag B">B</span></td><td>老師這學期的班（A 加了課碼、英文課名、人數）</td></tr>
+      <tr><td><code>list_students</code> <span class="tag B">B</span></td><td>修課名單，可篩 enrolled／dropped／all（A 加了學號）</td></tr>
+      <tr><td><code>set_grade</code> <span class="tag B">B</span></td><td>打成績（只能打自己的課，0–100、兩位小數）</td></tr>
+      <tr><td><code>list_auth_codes</code> <span class="tag A">A</span>+<span class="tag B">B</span></td><td>這班的授權碼、誰用了、何時用</td></tr>
+      <tr><td><code>issue_auth_codes</code> <span class="tag A">A</span>+<span class="tag B">B</span></td><td>產生 1–10 組 8 碼授權碼（每班未使用最多 50 組）</td></tr>
+    </table>
+  </div>
+</details>
+
+<details>
+  <summary><code>auth_service.py</code>、<code>service_contracts.py</code><span class="hint">登入、共用型別</span></summary>
+  <div class="body">
+    <table class="fn">
+      <tr><td><code>authenticate</code> / <code>get_profile</code></td><td>比對雜湊密碼；登入者姓名、學號、系所</td></tr>
+      <tr><td><code>Principal</code> / <code>Result</code> / <code>ResultCode</code></td><td>登入者；回傳格式；錯誤碼清單</td></tr>
+      <tr><td><code>CourseSection</code> / <code>RosterStudent</code> / <code>Registration</code></td><td>課程、修課名單（含學號）、選課紀錄</td></tr>
       <tr><td><code>CourseService</code></td><td>介面定義 <span class="tag todo">還沒更新成最新函式</span></td></tr>
     </table>
   </div>
 </details>
 
+<!-- ============ Agent ============ -->
+<h2 id="agent">🤖 Agent（LangGraph ＋ Llama 3.2 3B）</h2>
+
+<details open>
+  <summary>學生 agent <span class="tag A">A</span><span class="hint">agent/student_*.py</span></summary>
+  <div class="body">
+    <div class="section-title">① 工具 <code>student_tools.py</code></div>
+    <table class="fn">
+      <tr><td><code>search_courses</code></td><td>課碼或課名查課，最多 20 班</td></tr>
+      <tr><td><code>list_available_courses</code></td><td>我能選的課（結果直接當回答，不讓模型改寫）</td></tr>
+      <tr><td><code>list_my_courses</code> / <code>get_my_phase</code></td><td>我的課和總學分；目前階段</td></tr>
+      <tr><td><code>request_add_course</code> / <code>request_drop_course</code></td><td>加退選<b>預覽</b>：試跑規則 → 可以的話存成「等待確認」</td></tr>
+      <tr><td><code>codes_in</code> / <code>one_at_a_time_reply</code></td><td>找出訊息裡的課碼；兩門以上 → 請學生一門一門送</td></tr>
+      <tr><td><code>_pick_code</code> / <code>_match_my_course</code></td><td>課碼只採用學生打的；退選可以用已選的課名</td></tr>
+    </table>
+    <div class="section-title">② 流程 <code>student_graph.py</code></div>
+    <table class="fn">
+      <tr><td><code>build_student_graph</code></td><td>assistant ⇄ tools 迴圈，最多 3 輪</td></tr>
+      <tr><td><code>after_tools</code></td><td>「直接回答」的工具跑完就結束，不再回到模型</td></tr>
+    </table>
+    <div class="section-title">③ 入口 <code>student_interface.py</code></div>
+    <table class="fn">
+      <tr><td><code>query()</code></td><td>先用程式擋：問別人學號、一次多門 → 跑 graph → 有預覽就回傳確認 id</td></tr>
+      <tr><td><code>confirm()</code></td><td>只能用一次、5 分鐘過期、只有本人能確認 → 呼叫真正的 <code>add_course</code> / <code>drop_course</code></td></tr>
+    </table>
+    <div class="key">🧠 為什麼這麼多防護？3B 小模型會：說「已經幫你加選了」（其實沒有）、把人滿的課列成可選、自己挑課、一次呼叫兩個工具。所以重要的判斷都用程式做，模型只負責聽懂要用哪個工具。</div>
+  </div>
+</details>
+
 <details>
-  <summary><code>backend/instructor_service.py</code> <span class="tag B">B</span><span class="hint">老師功能</span></summary>
+  <summary>老師 agent <span class="tag B">B</span><span class="hint">agent/instructor_*.py</span></summary>
   <div class="body">
     <table class="fn">
-      <tr><td><code>list_my_sections</code></td><td>老師這學期開的課</td></tr>
-      <tr><td><code>list_students</code></td><td>某班修課名單（可篩 enrolled／dropped）</td></tr>
-      <tr><td><code>set_grade</code></td><td>打成績（只能打自己的課）</td></tr>
+      <tr><td><code>instructor_tools.py</code></td><td>查開課、查名單（身分由 context 帶入）</td></tr>
+      <tr><td><code>instructor_graph.py</code></td><td>唯讀問答 agent</td></tr>
+      <tr><td><code>instructor_grade_adapter.py</code> / <code>instructor_grade_workflow.py</code></td><td>「幫 X 打 85 分」→ 預覽 → 老師確認 → 才寫入</td></tr>
+      <tr><td><code>instructor_interface.py</code> / <code>instructor_agent_routes.py</code></td><td>統一入口；<code>/instructor-agent/...</code> API</td></tr>
+      <tr><td><code>instructor.js</code> 教師助理</td><td>選「查詢」或「改成績」→ 預覽 →「確認修改／取消修改」</td></tr>
     </table>
   </div>
 </details>
+
+<!-- ============ Gmail ============ -->
+<h2 id="mail">📧 Gmail 確認信</h2>
+<div class="flow">
+  <div class="step">① 加選／退選<small>同一交易寫 email_outbox</small></div><span class="arrow">→</span>
+  <div class="step">② commit<small>失敗就不會有信</small></div><span class="arrow">→</span>
+  <div class="step">③ 背景寄信<small>outbox.send_pending</small></div><span class="arrow">→</span>
+  <div class="step">④ Gmail API<small>gmail_service.py（B）</small></div>
+</div>
+<ul class="note">
+  <li><code>gmail/oauth_setup.py</code>：第一次授權。<code>credentials.json</code>、<code>token.json</code> 放在 <code>~/.config/university_registration/gmail/</code>，<b>不要 commit</b>。</li>
+  <li>測試學生的 email 用 <code>.env</code> 的 <code>DEMO_EMAIL</code> 加上 <code>+學號</code>，信都會寄到同一個信箱。</li>
+</ul>
 
 <!-- ============ 資料庫 ============ -->
 <h2 id="database">🗄️ 資料庫</h2>
 
 <details>
-  <summary><code>database/schema.sql</code><span class="hint">15 張表 + 1 個函式</span></summary>
+  <summary><code>database/schema.sql</code><span class="hint">16 張表 + 1 個函式</span></summary>
   <div class="body">
     <table class="fn">
-      <tr><td><code>users</code></td><td>帳號、雜湊密碼、角色</td></tr>
-      <tr><td><code>departments</code> / <code>students</code> / <code>instructors</code></td><td>系所；學生（系、年級、班、座號從學號自動算）；老師</td></tr>
-      <tr><td><code>periods</code></td><td>節次和時間（1–10、A–D）</td></tr>
-      <tr><td><code>courses</code> / <code>sections</code></td><td>課程（學分、必選修）；開課班級（課碼、容量、選課範圍）</td></tr>
-      <tr><td><code>section_eligible_classes</code></td><td>可選班級規則（系、年級、班、學號單雙號／除 N 餘 R）</td></tr>
-      <tr><td><code>section_instructors</code> / <code>schedules</code></td><td>授課老師；上課時段</td></tr>
+      <tr><td><code>users</code> / <code>students</code> / <code>instructors</code> / <code>departments</code></td><td>帳號（雜湊密碼、角色）；學生（系、年級、班、座號從學號自動算）；老師；系所</td></tr>
+      <tr><td><code>courses</code> / <code>sections</code> / <code>schedules</code> / <code>periods</code></td><td>課程；開課班級（容量、選課範圍）；上課時段；節次</td></tr>
+      <tr><td><code>section_eligible_classes</code></td><td>可選班級規則；<b>新</b> <code>add_drop_only</code>：只在加退選有效</td></tr>
+      <tr><td><code>section_instructors</code></td><td>班級與老師（一班可多位）</td></tr>
       <tr><td><code>enrollments</code></td><td>選課紀錄（enrolled／dropped、成績）</td></tr>
-      <tr><td><code>authorization_codes</code></td><td>授權碼（誰發的、誰用了）</td></tr>
-      <tr><td><code>term_phases</code></td><td>每位學生目前的階段</td></tr>
-      <tr><td><code>wishlists</code> / <code>first_round_choices</code></td><td>待選清單；初選志願（志願序、抽籤結果）</td></tr>
-      <tr><td><code>is_eligible(student, section)</code></td><td>這位學生符不符合這班的可選班級</td></tr>
+      <tr><td><code>authorization_codes</code></td><td>授權碼（誰發的、誰用了、何時用）</td></tr>
+      <tr><td><code>term_phases</code> / <code>wishlists</code> / <code>first_round_choices</code></td><td>每位學生的階段；待選清單；初選志願</td></tr>
+      <tr><td><code>email_outbox</code></td><td>待寄的確認信（pending／sent／failed）</td></tr>
+      <tr><td><code>is_eligible(學生, 班級, 是否初選)</code></td><td>符不符合可選班級；初選時不算 <code>add_drop_only</code> 的規則</td></tr>
     </table>
   </div>
 </details>
@@ -392,27 +501,12 @@
 <details>
   <summary><code>database/seed.py</code> <span class="tag A">A</span><span class="hint">重建資料庫，會清掉所有資料</span></summary>
   <div class="body">
-    <div class="section-title">① 設定</div>
     <table class="fn">
-      <tr><td><code>TEST_STUDENTS</code></td><td>15 位測試學生</td></tr>
-      <tr><td><code>DEMO_AUTH_CODES</code></td><td>8 組 demo 授權碼（4 門課 × 2 組）</td></tr>
-      <tr><td><code>FULL_SECTIONS</code></td><td>3 班要選滿的課（demo 人滿）</td></tr>
-    </table>
-    <div class="section-title">② 讀 Excel</div>
-    <table class="fn">
-      <tr><td><code>read_sections</code> / <code>clean</code></td><td>讀 xlsx 每一列</td></tr>
-      <tr><td><code>parse_periods</code></td><td>「M6 M7 M8」→ 星期＋節次</td></tr>
-      <tr><td><code>parse_eligible</code></td><td>「四資工系二甲」＋備註 → 可選班級規則</td></tr>
-      <tr><td><code>parse_scope</code> / <code>parse_capacity</code></td><td>選課範圍；人數上限</td></tr>
-    </table>
-    <div class="section-title">③ 寫入</div>
-    <table class="fn">
-      <tr><td><code>import_excel</code></td><td>一個 xlsx 的所有課寫進資料庫</td></tr>
-      <tr><td><code>create_user</code> / <code>get_or_create_instructor</code> / <code>get_or_create_course</code></td><td>建帳號、老師、課程（重複的只建一次）</td></tr>
-      <tr><td><code>create_test_students</code></td><td>建測試學生、設成初選、必修預選</td></tr>
-      <tr><td><code>create_demo_auth_codes</code></td><td>建授權碼（發放者＝該班老師）</td></tr>
-      <tr><td><code>create_full_sections</code></td><td>建填充學生把 3 班選滿</td></tr>
-      <tr><td><code>main</code></td><td>依序執行全部</td></tr>
+      <tr><td><code>TEST_STUDENTS</code> / <code>student_email</code></td><td>15 位測試學生；email = <code>DEMO_EMAIL</code> ＋ <code>+學號</code></td></tr>
+      <tr><td><code>DEMO_AUTH_CODES</code></td><td>9 門課 × 2 組授權碼（資工 4、電子 2、材料 3）</td></tr>
+      <tr><td><code>FULL_SECTIONS</code> / <code>create_full_sections</code></td><td>4 班用填充學生選滿（Python、遊戲企劃、物理(上) 010、醫療器材概論）</td></tr>
+      <tr><td><code>parse_eligible</code></td><td>「四各系三+」＋備註 → 可選班級規則（「加退選開放」→ 標 <code>add_drop_only</code>）</td></tr>
+      <tr><td><code>import_excel</code> / <code>create_test_students</code> / <code>create_demo_auth_codes</code> / <code>main</code></td><td>匯入課程；建學生＋必修預選；建授權碼；全部依序執行</td></tr>
     </table>
   </div>
 </details>
@@ -421,80 +515,43 @@
 <h2 id="frontend">🖥️ 前端 <span class="tag A">A</span></h2>
 
 <details open>
-  <summary>6 個網頁<span class="hint">HTML + jQuery</span></summary>
+  <summary>7 個網頁<span class="hint">HTML + jQuery；學生頁 A、老師頁 B</span></summary>
   <div class="body">
     <table class="fn">
-      <tr><td><code>login.html</code></td><td>登入；錯誤訊息；測試帳號選單（資工／電子／材料／教師）</td></tr>
-      <tr><td><code>index.html</code></td><td>首頁</td></tr>
-      <tr><td><code>first_round.html</code></td><td>課碼 → 加入登記；志願清單（▲▼、取消、抽籤結果）；Demo 課程表</td></tr>
-      <tr><td><code>add_drop.html</code></td><td>課碼 → 加選；待選清單（不能選的原因）；選課清單＋退選；Demo 課程表</td></tr>
-      <tr><td><code>auth_code.html</code></td><td>課碼＋授權碼 → 加選；demo 授權碼表（點選帶入）；選課清單</td></tr>
-      <tr><td><code>course_list.html</code></td><td>選課清單、總學分、功課表、列印、郵寄</td></tr>
-    </table>
-    <p class="note">每頁的函式大同小異：<code>render…()</code> 畫表格、<code>load…()</code> 從 API 讀資料、<code>afterChange()</code> 顯示結果後重讀、<code>updateButtons()</code> 依階段停用按鈕。</p>
-  </div>
-</details>
-
-<details>
-  <summary><code>static/js/api.js</code><span class="hint">所有頁面共用</span></summary>
-  <div class="body">
-    <table class="fn">
-      <tr><td><code>api(method, url, body)</code></td><td>呼叫後端；401 就跳回登入頁</td></tr>
-      <tr><td><code>ERROR_TEXT</code></td><td>錯誤碼 → 中文訊息</td></tr>
-      <tr><td><code>showResult</code> / <code>showMessage</code></td><td>在頁面上方顯示成功／失敗訊息</td></tr>
-      <tr><td><code>emptyRow</code> / <code>escapeHtml</code></td><td>空表格的提示列；防止 HTML 注入</td></tr>
-      <tr><td><code>seatText</code> / <code>limitText</code> / <code>BLOCKED_TEXT</code></td><td>「3 / 7」人數；選課限制文字；不能選的原因</td></tr>
+      <tr><td><code>login.html</code></td><td>登入；測試帳號選單（4 位學生＋3 位老師）</td></tr>
+      <tr><td><code>index.html</code></td><td>學生首頁</td></tr>
+      <tr><td><code>first_round.html</code></td><td>課碼 → 登記志願；▲▼、取消、抽籤結果；Demo 課程表</td></tr>
+      <tr><td><code>add_drop.html</code></td><td>加選、待選清單、退選；Demo 課程表</td></tr>
+      <tr><td><code>auth_code.html</code></td><td>課碼＋授權碼加選；demo 授權碼表（三個系 9 門，標示給哪位學生用）</td></tr>
+      <tr><td><code>course_list.html</code></td><td>已選上＋初選登記（灰色、待抽籤）、功課表、列印、郵寄</td></tr>
+      <tr><td><code>instructor.html</code> <span class="tag B">B</span></td><td>授課班級 → 名單（搜尋、分頁）→ 改成績（確認視窗）→ 匯出 Excel → 授權碼（產生、複製、使用情形）→ 教師助理</td></tr>
+      <tr><td><code>teacher.html</code></td><td>A 先做的老師頁，整合後停用（舊網址導回首頁）</td></tr>
     </table>
   </div>
 </details>
 
 <details>
-  <summary><code>static/js/nav.js</code><span class="hint">導覽列</span></summary>
+  <summary><code>static/js/</code><span class="hint">共用 JS</span></summary>
   <div class="body">
     <table class="fn">
-      <tr><td><code>showProfile</code></td><td>右上角顯示姓名</td></tr>
-      <tr><td><code>showPhase</code> / <code>buildPhaseMenu</code></td><td>「目前階段」選單：切換、重置</td></tr>
-      <tr><td><code>disableClosedPages</code></td><td>這個階段不能用的頁面變灰、頁面上顯示提醒</td></tr>
-      <tr><td><code>showPhaseNotice</code></td><td>切換後顯示抽籤結果／重置結果</td></tr>
-    </table>
-  </div>
-</details>
-
-<details>
-  <summary><code>static/js/demo.js</code><span class="hint">Demo 課程表</span></summary>
-  <div class="body">
-    <table class="fn">
-      <tr><td><code>DEMO_COURSES</code></td><td>3 位 demo 學生 × 初選／加退選 的課程和預期結果</td></tr>
-      <tr><td><code>showDemoCourses(page)</code></td><td>是 demo 學生才畫表格；點課碼帶入輸入框</td></tr>
-    </table>
-  </div>
-</details>
-
-<!-- ============ Agent ============ -->
-<h2 id="agent">🤖 Agent <span class="tag B">B</span></h2>
-<details>
-  <summary><code>agent/</code><span class="hint">老師端，LangGraph + Llama 3.2</span></summary>
-  <div class="body">
-    <table class="fn">
-      <tr><td><code>instructor_tools.py</code></td><td>給 LLM 的工具：查開課、查名單（身分由 context 帶入）</td></tr>
-      <tr><td><code>instructor_graph.py</code></td><td>唯讀問答 agent（最多 3 輪工具）</td></tr>
-      <tr><td><code>instructor_grade_adapter.py</code></td><td>把「幫 X 打 85 分」解析成結構化請求</td></tr>
-      <tr><td><code>instructor_grade_workflow.py</code></td><td>打成績：先預覽 → 老師確認 → 才寫入</td></tr>
-      <tr><td><code>instructor_interface.py</code></td><td>給網頁呼叫的統一入口</td></tr>
+      <tr><td><code>api.js</code></td><td><code>api()</code> 呼叫後端（401 跳登入）；錯誤碼 → 中文；表格小工具</td></tr>
+      <tr><td><code>nav.js</code></td><td>右上角姓名；學生的「目前階段」選單（切換、重置）；不開放的頁面變灰</td></tr>
+      <tr><td><code>demo.js</code></td><td>4 位 demo 學生的課程表和預期結果</td></tr>
+      <tr><td><code>chat.js</code></td><td>右下角 AI 泡泡：對話存在 sessionStorage、<code>addConfirmButtons</code> 確認／取消、加退選成功後通知頁面重讀（<code>courses-changed</code>）</td></tr>
     </table>
   </div>
 </details>
 
 <!-- ============ 下一步 ============ -->
-<h2 id="next">🚀 下一步（截止 12/13）</h2>
+<h2 id="next">🚀 下一步（今天 12/13 截止）</h2>
 <div class="card">
   <ul class="check">
-    <li><span class="tag A">A</span> 學生 agent tools（查課、加選、退選，身分用 closure 帶入）</li>
-    <li><span class="tag A">A</span> <code>/chat</code> API ＋ 每頁右下角聊天泡泡</li>
-    <li><span class="tag A">A</span> 更新 <code>CourseService</code> 介面、<code>docs/service_contract.md</code> 錯誤碼</li>
-    <li><span class="tag B">B</span> Gmail OAuth、寄信 → 接到 <code>app.py</code> 的 <code>TODO(B)</code></li>
-    <li><span class="tag B">B</span> 加選確認信（commit 後才寄，outbox）、老師網頁</li>
-    <li><span class="tag todo">有空</span> Google Calendar</li>
+    <li><span class="tag ok">完成</span> B 的整合分支已 fast-forward 進 <code>main</code> 和 <code>student-end</code>（本地，等 push）</li>
+    <li><span class="tag todo">一起</span> 照「驗收清單」和「Demo 劇本」完整跑一次，兩人輪流講；老師頁 demo 前先不要改程式（會被登出）</li>
+    <li><span class="tag todo">一起</span> 確認兩台電腦都 <code>pip install -r requirements.txt</code>（多了 <code>openpyxl</code>）、<code>.env</code> 的 <code>DEMO_EMAIL</code> 和 Gmail 授權</li>
+    <li><span class="tag todo">小修</span> 老師頁改成績視窗、搜尋欄顯示的是 <code>student_id</code>（內部編號），可改成學號 <code>student_number</code></li>
+    <li><span class="tag A">A</span> 更新 <code>docs/service_contract.md</code>、<code>CourseService</code> 介面；修 <code>test_instructor_tools</code> 的假資料</li>
+    <li><span class="tag todo">待確認</span> 課程是否要求 Gmail <b>MCP</b>（第 3 講）；目前是直接用 Gmail API</li>
   </ul>
 </div>
 
