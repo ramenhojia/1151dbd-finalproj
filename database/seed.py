@@ -47,23 +47,24 @@ COLUMNS = {
 }
  
 # 測試學生 ( 學號, 姓名 )
+# 姓名不能有數字或括號：教師 agent 改成績的指令 ( Change 王小明's grade to ... ) 只接受文字姓名
 # 學期 1151: 115 入學 = 一年級、114 入學 = 二年級、113 = 三年級、112 = 四年級
 TEST_STUDENTS = [
-    ('B11502003', '電子一甲03'),
-    ('B11502005', '電子一甲05'),
-    ('B11502012', '電子一甲12'),
-    ('B11402101', '電子二乙01'),
-    ('B11402102', '電子二乙02'),
-    ('B11302001', '電子三甲01'),
-    ('B11202001', '電子四甲01'),
-    ('B11515001', '資工一甲01'),
-    ('B11415001', '資工二甲01'),   # 資料結構 301 班（限資工二甲）
-    ('B11415102', '資工二乙02'),   # 資料結構 302 班（限資工二乙）
-    ('B11215003', '資工四甲03'),
-    ('B11504001', '材料一甲01'),
-    ('B11404001', '材料二甲01'),   # 材料實驗(一) 301 班（單號）
-    ('B11404002', '材料二甲02'),   # 材料實驗(一) 302 班（雙號）
-    ('B11304012', '材料三甲12'),
+    ('B11502003', '王小明'),
+    ('B11502005', '林怡君'),
+    ('B11502012', '陳建宏'),
+    ('B11402101', '張雅婷'),
+    ('B11402102', '李志豪'),
+    ('B11302001', '黃淑芬'),
+    ('B11202001', '吳家豪'),
+    ('B11515001', '劉佳穎'),
+    ('B11415001', '蔡宗翰'),   # 資料結構 301 班（限資工二甲）
+    ('B11415102', '楊心怡'),   # 資料結構 302 班（限資工二乙）
+    ('B11215003', '許哲瑋'),
+    ('B11504001', '鄭雅琪'),
+    ('B11404001', '謝俊傑'),   # 材料實驗(一) 301 班（單號）
+    ('B11404002', '郭佩珊'),   # 材料實驗(一) 302 班（雙號）
+    ('B11304012', '洪志明'),
 ]
  
  
@@ -453,9 +454,18 @@ def create_demo_auth_codes(cur):
     print(f'建立 demo 授權碼 {sum(len(c) for c in DEMO_AUTH_CODES.values())} 組')
  
  
+# 填充學生的姓名：姓 11 個、名 10 個，長度互質，前 110 位不會重複 ( 也不和上面的測試學生重複 )
+FILLER_SURNAMES = '周徐孫馬朱胡高林何羅宋'
+FILLER_GIVEN_NAMES = ['子涵', '宇軒', '品妍', '承恩', '欣妤', '柏翰', '詩涵', '冠宇', '芷晴', '睿哲']
+
+
+def filler_name(index):
+    return FILLER_SURNAMES[index % len(FILLER_SURNAMES)] + FILLER_GIVEN_NAMES[index % len(FILLER_GIVEN_NAMES)]
+
+
 def create_full_sections(cur):
     count = 0
-    for section_code, (prefix, class_name) in FULL_SECTIONS.items():
+    for section_code, (prefix, _class_name) in FULL_SECTIONS.items():
         cur.execute('select section_id, capacity from sections where section_code = %s', (section_code,))
         section = cur.fetchone()
         for seat in range(91, 91 + section['capacity']):
@@ -467,7 +477,7 @@ def create_full_sections(cur):
                 values (%s, %s, %s, %s)
                 returning student_id
                 ''',
-                (user_id, number, f'{class_name}{seat}（填充）', f'{number.lower()}@example.com'),
+                (user_id, number, filler_name(count), f'{number.lower()}@example.com'),
             )
             student_id = cur.fetchone()['student_id']
             # 直接寫入選課紀錄，不經過選課規則

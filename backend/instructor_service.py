@@ -1,3 +1,4 @@
+import re
 import secrets
 from decimal import Decimal
 
@@ -84,6 +85,33 @@ def list_my_sections(principal: Principal, term: str) -> Result[list[CourseSecti
                 MeetingSchedule(row["day_of_week"], row["start_time"], row["end_time"])
             )
     return Result(True, "ok", "Instructor sections loaded.", list(sections.values()))
+
+
+def find_section_id(principal: Principal, section_code: str) -> Result[int]:
+    """完整課碼（例：CS1012701）→ section_id。給教師 agent 用，權限由 list_students 再檢查。"""
+    if (
+        not isinstance(principal, Principal)
+        or type(principal.user_id) is not int
+        or not 1 <= principal.user_id <= 2_147_483_647
+    ):
+        return Result(False, "unauthenticated", "Authentication is required.", None)
+    if principal.role != "instructor":
+        return Result(False, "forbidden", "Instructor access is required.", None)
+    # 模型可能寫成「cs1012 701」或「CS1012-701」：去掉空白和連字號、轉大寫
+    code = re.sub(r"[\s-]", "", section_code).upper() if isinstance(section_code, str) else ""
+    if not re.fullmatch(r"[A-Z0-9]{1,20}", code):
+        return Result(False, "invalid_input", "Enter the full course code, for example CS1012701.", None)
+
+    try:
+        with get_connection() as connection:
+            row = connection.execute(
+                "SELECT section_id FROM public.sections WHERE section_code = %s", (code,)
+            ).fetchone()
+    except Error:
+        return Result(False, "internal_error", "Unable to look up the course code.", None)
+    if row is None:
+        return Result(False, "not_found", f"No section has the course code {code}.", None)
+    return Result(True, "ok", "Section found.", row["section_id"])
 
 
 def list_students(

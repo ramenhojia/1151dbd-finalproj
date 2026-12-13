@@ -40,12 +40,16 @@ def list_my_sections(term: str, runtime: ToolRuntime[InstructorToolContext]) -> 
 
 @tool
 def list_students(
-    section_id: int,
+    section_code: str,
     runtime: ToolRuntime[InstructorToolContext],
     status: RosterStatusFilter = "enrolled",
 ) -> dict[str, Any]:
-    """List a section's roster by status: enrolled, dropped, or all."""
+    """List a section's roster by its full course code (for example CS1012701) and status: enrolled, dropped, or all."""
     context = runtime.context
     if not isinstance(context, InstructorToolContext):
         return _serialize(Result(False, "unauthenticated", "Authentication is required.", None))
-    return _serialize(instructor_service.list_students(context.principal, section_id, status))
+    # 老師打的是完整課碼，先換成 section_id；是不是這班的老師由 list_students 檢查
+    found = instructor_service.find_section_id(context.principal, section_code)
+    if not found.ok:
+        return _serialize(found)
+    return _serialize(instructor_service.list_students(context.principal, found.data, status))

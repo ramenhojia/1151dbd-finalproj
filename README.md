@@ -92,6 +92,8 @@ python database/db_connection.py      # 顯示 Database connection test passed. 
 python database/seed.py
 ```
 
+測試學生的姓名不含數字（例：`B11502003` 王小明），因為教師 agent 改成績的指令只接受文字姓名。
+
 `seed.py` 也會建立**必修預選**（本系必修中，符合可選班級的只有一班才預選）、**demo 授權碼**（三個系共 9 門課，`DEMO_AUTH_CODES`），以及把 4 班選滿的**填充學生**（demo 人滿，`FULL_SECTIONS`）。
 
 登入頁的測試帳號選單只放 4 位 demo 學生（三個系、一到四年級、甲乙班都有），每位在初選、加退選頁下方有「Demo 課程」表，列出可加選、人滿、衝堂、不符合可選班級的課，授權碼頁有他們用的授權碼：
@@ -167,6 +169,7 @@ uvicorn backend.app:app --reload        # 在專案根目錄執行
 學生頁與教師頁右下角的聊天泡泡都使用**英文**（Llama 3.2 3B 用英文比較穩）。要先安裝 [Ollama](https://ollama.com) 並 `ollama pull llama3.2:3b`。
 
 - 學生頁使用 `/chat` 和 `/chat/confirm`。教師頁使用 `/instructor-agent/...`；既有 `/chat` 教師唯讀查詢仍會使用同一個教師 Agent。
+- 教師 agent 查名單用**完整課碼**：`Show the students in CS1012701.`（工具 `list_students` 收 `section_code`，用 `instructor_service.find_section_id` 換成 section_id，權限仍由 `list_students` 檢查）。改成績：`Change 周子涵's grade to 95 in CS1012 section 701 for 1151.`（`teacher2`）。
 - 教師 session 與待確認成績保存在程序記憶體。整合測試請使用單一 Uvicorn worker。
 - 所以**伺服器重開，老師就要重新登入**（`--reload` 每次存檔都會重開）；demo 老師頁面時不要同時改程式。學生不受影響。
 - 學生 agent 的工具（`agent/student_tools.py`）：`search_courses`（課碼或課名，最多 20 班）、`list_available_courses`（我能選的課，分成可選／額滿／衝堂／超過學分，最多 20 班）、`list_my_courses`（我的選課、總學分）、`get_my_phase`（目前階段）、`request_add_course`、`request_drop_course`（加退選預覽）。

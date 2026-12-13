@@ -29,6 +29,9 @@ class InstructorToolIntegrationTests(unittest.TestCase):
             ).fetchone()
             if assigned is None:
                 raise AssertionError("Fixture missing: section 1 in 1151.")
+            cls.section_code = connection.execute(
+                "SELECT section_code FROM public.sections WHERE section_id = 1"
+            ).fetchone()["section_code"]
             other = connection.execute(
                 "SELECT user_id FROM public.instructors WHERE user_id <> %s "
                 "ORDER BY user_id LIMIT 1",
@@ -82,14 +85,14 @@ class InstructorToolIntegrationTests(unittest.TestCase):
         self.assertTrue(all(section["term"] == "1151" for section in sections))
 
     def test_assigned_instructor_lists_all_roster_statuses(self):
-        roster = self.invoke_tool(self.assigned, "list_students", {"section_id": 1, "status": "all"}, "ok")
+        roster = self.invoke_tool(self.assigned, "list_students", {"section_code": self.section_code, "status": "all"}, "ok")
         self.assertIsInstance(roster, list)
         statuses = {student["student_id"]: student["status"] for student in roster}
         self.assertEqual(statuses.get(1), "enrolled")
         self.assertEqual(statuses.get(2), "dropped")
 
     def test_other_instructor_cannot_view_roster(self):
-        self.invoke_tool(self.other, "list_students", {"section_id": 1, "status": "all"}, "forbidden")
+        self.invoke_tool(self.other, "list_students", {"section_code": self.section_code, "status": "all"}, "forbidden")
 
     def test_student_cannot_list_instructor_sections(self):
         self.invoke_tool(self.student, "list_my_sections", {"term": "1151"}, "forbidden")
