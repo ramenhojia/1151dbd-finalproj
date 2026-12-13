@@ -16,13 +16,13 @@ class InstructorAgentInterfaceTests(unittest.TestCase):
         self.owner = Principal(7, "instructor")
         self.other = Principal(8, "instructor")
         self.student = Principal(9, "student")
-        self.request = "Change Mira Vesper's grade to 95 in CS2002 section 301 for 1151."
+        self.request = "Change Mira Vesper's grade to 95 in CS2002301 for 1151."
         graph_builder = self.enterContext(patch("agent.instructor_interface.build_instructor_graph"))
         self.graph = graph_builder.return_value
         extractor_model = self.enterContext(patch("agent.instructor_grade_adapter.ChatOllama"))
         self.extract = extractor_model.return_value.with_structured_output.return_value.invoke
         self.extract.return_value = GradeRequest(
-            course_code="CS2002", section_number="301", term="1151",
+            section_code="CS2002301", term="1151",
             student_name="Mira Vesper", grade="95",
         )
         self.sections = self.enterContext(patch("agent.instructor_grade_adapter.list_my_sections"))

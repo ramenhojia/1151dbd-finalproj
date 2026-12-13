@@ -18,7 +18,7 @@ class InstructorAgentRouteTests(unittest.TestCase):
     query_url = "/instructor-agent/query"
     prepare_url = "/instructor-agent/grade-updates/prepare"
     query_message = "Show my courses for 1151."
-    grade_message = "Change Mira Vesper's grade to 95 in CS2002 section 301 for 1151."
+    grade_message = "Change Mira Vesper's grade to 95 in CS2002301 for 1151."
     owner = Principal(7, "instructor")
     other = Principal(8, "instructor")
     student = Principal(9, "student")
@@ -32,7 +32,7 @@ class InstructorAgentRouteTests(unittest.TestCase):
         model = self.enterContext(patch("agent.instructor_grade_adapter.ChatOllama"))
         self.extract = model.return_value.with_structured_output.return_value.invoke
         self.extract.return_value = GradeRequest(
-            course_code="CS2002", section_number="301", term="1151", student_name="Mira Vesper", grade="95",
+            section_code="CS2002301", term="1151", student_name="Mira Vesper", grade="95",
         )
         sections = Result(True, "ok", "Sections loaded.", [
             CourseSection(4, "CS2002", "Data Structures", 3, "301", "1151", []),

@@ -27,7 +27,7 @@ def confirm_for_instructor(
     return instructor_agent.resume_grade_update(principal, thread_id, approved)
 ```
 
-For example, call `query_for_instructor(principal, "Show my courses for 1151.")` to get an English answer in `data["answer"]`. Call `prepare_for_instructor(principal, "Change Mira Vesper's grade to 95 in CS2002 section 301 for 1151.")` to get `data["preview"]` and `data["thread_id"]`. Display the preview and offer separate Approve and Reject controls. After authenticating the user again, call `confirm_for_instructor(principal, thread_id, True)` for approval or `confirm_for_instructor(principal, thread_id, False)` for rejection.
+For example, call `query_for_instructor(principal, "Show my courses for 1151.")` to get an English answer in `data["answer"]`. Call `prepare_for_instructor(principal, "Change Mira Vesper's grade to 95 in CS2002301.")` to get `data["preview"]` and `data["thread_id"]`. Display the preview and offer separate Approve and Reject controls. After authenticating the user again, call `confirm_for_instructor(principal, thread_id, True)` for approval or `confirm_for_instructor(principal, thread_id, False)` for rejection.
 
 All operations return JSON-serializable dictionaries with `ok`, `code`, `message`, and `data`. Successful confirmation or rejection returns null data. Treat a successful preparation as pending. Grade text, including “I approve,” has no effect on authorization. The read-only graph exposes only instructor lookup tools.
 
